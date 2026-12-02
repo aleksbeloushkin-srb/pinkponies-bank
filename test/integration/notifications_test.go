@@ -25,8 +25,8 @@ import (
 	notificationsmetrics "github.com/aleksbeloushkin-srb/pinkponies-bank/internal/notifications/metrics"
 	notificationspg "github.com/aleksbeloushkin-srb/pinkponies-bank/internal/notifications/postgres"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafka"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafkapub"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/taskqueue"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/kafkapub"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/pkg/txctx"
 )
 

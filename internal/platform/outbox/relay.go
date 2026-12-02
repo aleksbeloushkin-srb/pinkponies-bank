@@ -1,5 +1,6 @@
-// Package outbox publishes the integration events recorded in the
-// transfers service's outbox table.
+// Package outbox publishes the integration events a service records in its
+// outbox table. The transfers service uses it for transfers.events; any
+// service with an outbox table of the same shape and a Store over it can.
 //
 // The Relay claims a batch of unpublished events with a lease (one UPDATE
 // that commits at once), publishes them one by one in id order with no
@@ -7,10 +8,10 @@
 // least once: a crash between publishing and marking publishes the event
 // again after the lease expires, so consumers deduplicate by event id.
 //
-// Events of one transfer keep their order: they are published in id order,
-// on the same Kafka partition (the key is the transfer id), and the relay
-// stops at the first failure so that a later event never overtakes an
-// earlier one.
+// Events of one aggregate (a transfer, say) keep their order: they are
+// published in id order, on the same Kafka partition (the key is the
+// aggregate id), and the relay stops at the first failure so that a later
+// event never overtakes an earlier one.
 package outbox
 
 import (
@@ -144,7 +145,7 @@ func (r *Relay) Run(ctx context.Context) error {
 // outcome. It returns the number of events published.
 //
 // Publishing stops at the first failure so that a later event of the same
-// transfer never overtakes an earlier one. Events published before the
+// aggregate never overtakes an earlier one. Events published before the
 // failure are marked; the rest are released for the next batch.
 func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 	claimedAt := r.clock.Now()

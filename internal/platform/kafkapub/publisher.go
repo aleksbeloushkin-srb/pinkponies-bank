@@ -1,10 +1,11 @@
-// Package kafkapub publishes outbox events to the transfers.events topic
-// with franz-go. It implements outbox.Publisher.
+// Package kafkapub publishes outbox events to a Kafka topic with franz-go.
+// It implements outbox.Publisher.
 //
-// Each event is one record: the key is the transfer id, so all events of a
-// transfer land on one partition and stay in order; the value is the
-// eventsv1 JSON body; headers carry the event id and type, so a consumer can
-// deduplicate or route without parsing the body.
+// Each event is one record: the key is the aggregate id (a transfer id on
+// transfers.events), so all events of an aggregate land on one partition
+// and stay in order; the value is the JSON body of the topic's contract;
+// headers carry the event id and type, so a consumer can deduplicate or
+// route without parsing the body.
 //
 // The producer is idempotent (franz-go's default) and waits for all
 // in-sync replicas: an acknowledged record survives a broker failure, and a
@@ -21,7 +22,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/outbox"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/outbox"
 )
 
 // Producer is the part of *kgo.Client the publisher needs.
@@ -98,8 +99,8 @@ func ProducerOptions(deliveryTimeout time.Duration) []kgo.Opt {
 		// only add latency.
 		kgo.ProducerLinger(0),
 		kgo.RecordDeliveryTimeout(deliveryTimeout),
-		// Hash the key, as other Kafka clients do, so every producer puts a
-		// transfer on the same partition.
+		// Hash the key, as other Kafka clients do, so every producer puts an
+		// aggregate on the same partition.
 		kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)),
 	}
 }

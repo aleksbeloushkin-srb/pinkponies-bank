@@ -139,7 +139,7 @@ the data model and the sequence diagrams.
 | 6 | [`internal/transfers/ledgerclient`](internal/transfers/ledgerclient/client.go) | per-call deadlines, `AlreadyExists` back into a result, `classify` |
 | 7 | [`internal/transfers/riskclient`](internal/transfers/riskclient/client.go) | what is "executed", "maybe executed" and "our fault" |
 | 8 | [`internal/platform/taskqueue`](internal/platform/taskqueue) | the claim, the lease as a fencing token, continuous claiming |
-| 9 | [`internal/transfers/outbox`](internal/transfers/outbox/relay.go), [`kafkapub`](internal/transfers/kafkapub/publisher.go) | lease, publish outside a transaction, stop at the first failure |
+| 9 | [`internal/platform/outbox`](internal/platform/outbox/relay.go), [`kafkapub`](internal/platform/kafkapub/publisher.go) | lease, publish outside a transaction, stop at the first failure |
 | 10 | [`internal/notifications/consumer`](internal/notifications/consumer/consumer.go) | commit after handling, poison versus transient, the dead-letter topic |
 | 11 | [`internal/notifications/app`](internal/notifications/app/service.go) | deduplication by event id in the same transaction |
 | 12 | `cmd/*/main.go` | composition roots and shutdown order; `config.go` next to each |
@@ -160,8 +160,8 @@ the data model and the sequence diagrams.
 | Orchestrated saga, one key per step, compensation, a guarded pivot | [`internal/transfers/app/saga.go`](internal/transfers/app/saga.go) |
 | Every crash point as a test | [`internal/transfers/app/crash_test.go`](internal/transfers/app/crash_test.go), [`test/integration/saga_test.go`](test/integration/saga_test.go) |
 | Task queue: `SKIP LOCKED`, lease, fencing, backoff, dead state, postpone | [`internal/platform/taskqueue`](internal/platform/taskqueue) |
-| Transactional outbox and relay | [`internal/transfers/postgres/outbox.go`](internal/transfers/postgres/outbox.go), [`internal/transfers/outbox/relay.go`](internal/transfers/outbox/relay.go) |
-| Kafka producer: key per transfer, acks from all replicas, idempotence | [`internal/transfers/kafkapub/publisher.go`](internal/transfers/kafkapub/publisher.go) |
+| Transactional outbox and relay | [`internal/transfers/postgres/outbox.go`](internal/transfers/postgres/outbox.go), [`internal/platform/outbox/relay.go`](internal/platform/outbox/relay.go) |
+| Kafka producer: key per transfer, acks from all replicas, idempotence | [`internal/platform/kafkapub/publisher.go`](internal/platform/kafkapub/publisher.go) |
 | Event contract with a golden body | [`api/events/v1`](api/events/v1) |
 | Consumer group with manual commits, DLQ after N tries with backoff | [`internal/notifications/consumer/consumer.go`](internal/notifications/consumer/consumer.go) |
 | Exactly-once effect: at-least-once delivery plus dedup | [`internal/notifications/app/service.go`](internal/notifications/app/service.go) |

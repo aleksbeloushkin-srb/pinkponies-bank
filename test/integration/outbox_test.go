@@ -12,8 +12,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/kafkapub"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/outbox"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafkapub"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/outbox"
 )
 
 func newRelay(e *sagaEnv, pub outbox.Publisher, store outbox.Store) *outbox.Relay {

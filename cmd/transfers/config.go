@@ -8,8 +8,8 @@ import (
 
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafkapub"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/taskqueue"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/kafkapub"
 )
 
 // envPrefix scopes the variables of the transfers service.

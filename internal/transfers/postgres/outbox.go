@@ -8,8 +8,8 @@ import (
 	"time"
 
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/outbox"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/outbox"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/pkg/txctx"
 )
 

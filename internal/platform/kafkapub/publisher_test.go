@@ -10,7 +10,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
-	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/transfers/outbox"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/outbox"
 )
 
 type fakeProducer struct {
