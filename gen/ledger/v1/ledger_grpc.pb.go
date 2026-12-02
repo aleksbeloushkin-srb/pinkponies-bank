@@ -43,13 +43,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	LedgerService_OpenAccount_FullMethodName  = "/ledger.v1.LedgerService/OpenAccount"
-	LedgerService_GetAccount_FullMethodName   = "/ledger.v1.LedgerService/GetAccount"
-	LedgerService_ListAccounts_FullMethodName = "/ledger.v1.LedgerService/ListAccounts"
-	LedgerService_PlaceHold_FullMethodName    = "/ledger.v1.LedgerService/PlaceHold"
-	LedgerService_CaptureHold_FullMethodName  = "/ledger.v1.LedgerService/CaptureHold"
-	LedgerService_ReleaseHold_FullMethodName  = "/ledger.v1.LedgerService/ReleaseHold"
-	LedgerService_ListEntries_FullMethodName  = "/ledger.v1.LedgerService/ListEntries"
+	LedgerService_OpenAccount_FullMethodName    = "/ledger.v1.LedgerService/OpenAccount"
+	LedgerService_GetAccount_FullMethodName     = "/ledger.v1.LedgerService/GetAccount"
+	LedgerService_ListAccounts_FullMethodName   = "/ledger.v1.LedgerService/ListAccounts"
+	LedgerService_PlaceHold_FullMethodName      = "/ledger.v1.LedgerService/PlaceHold"
+	LedgerService_CaptureHold_FullMethodName    = "/ledger.v1.LedgerService/CaptureHold"
+	LedgerService_ReleaseHold_FullMethodName    = "/ledger.v1.LedgerService/ReleaseHold"
+	LedgerService_Transfer_FullMethodName       = "/ledger.v1.LedgerService/Transfer"
+	LedgerService_CreateCustomer_FullMethodName = "/ledger.v1.LedgerService/CreateCustomer"
+	LedgerService_ListEntries_FullMethodName    = "/ledger.v1.LedgerService/ListEntries"
 )
 
 // LedgerServiceClient is the client API for LedgerService service.
@@ -75,6 +77,15 @@ type LedgerServiceClient interface {
 	// ReleaseHold gives a held amount back to the source account. Releasing a
 	// released hold, under any key, is a replay.
 	ReleaseHold(ctx context.Context, in *ReleaseHoldRequest, opts ...grpc.CallOption) (*ReleaseHoldResponse, error)
+	// Transfer moves an amount between two customer accounts of one currency
+	// at once, as one balanced transaction, without a hold. It fails with
+	// INSUFFICIENT_FUNDS when the source's available balance is too low.
+	Transfer(ctx context.Context, in *TransferRequest, opts ...grpc.CallOption) (*TransferResponse, error)
+	// CreateCustomer creates a customer and opens their first account, funded
+	// from the treasury when initial_deposit_minor is positive, in one
+	// transaction that also records a customer.created event for the
+	// customers.events topic.
+	CreateCustomer(ctx context.Context, in *CreateCustomerRequest, opts ...grpc.CallOption) (*CreateCustomerResponse, error)
 	// ListEntries lists an account's journal entries, oldest first.
 	ListEntries(ctx context.Context, in *ListEntriesRequest, opts ...grpc.CallOption) (*ListEntriesResponse, error)
 }
@@ -147,6 +158,26 @@ func (c *ledgerServiceClient) ReleaseHold(ctx context.Context, in *ReleaseHoldRe
 	return out, nil
 }
 
+func (c *ledgerServiceClient) Transfer(ctx context.Context, in *TransferRequest, opts ...grpc.CallOption) (*TransferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TransferResponse)
+	err := c.cc.Invoke(ctx, LedgerService_Transfer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ledgerServiceClient) CreateCustomer(ctx context.Context, in *CreateCustomerRequest, opts ...grpc.CallOption) (*CreateCustomerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateCustomerResponse)
+	err := c.cc.Invoke(ctx, LedgerService_CreateCustomer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *ledgerServiceClient) ListEntries(ctx context.Context, in *ListEntriesRequest, opts ...grpc.CallOption) (*ListEntriesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListEntriesResponse)
@@ -180,6 +211,15 @@ type LedgerServiceServer interface {
 	// ReleaseHold gives a held amount back to the source account. Releasing a
 	// released hold, under any key, is a replay.
 	ReleaseHold(context.Context, *ReleaseHoldRequest) (*ReleaseHoldResponse, error)
+	// Transfer moves an amount between two customer accounts of one currency
+	// at once, as one balanced transaction, without a hold. It fails with
+	// INSUFFICIENT_FUNDS when the source's available balance is too low.
+	Transfer(context.Context, *TransferRequest) (*TransferResponse, error)
+	// CreateCustomer creates a customer and opens their first account, funded
+	// from the treasury when initial_deposit_minor is positive, in one
+	// transaction that also records a customer.created event for the
+	// customers.events topic.
+	CreateCustomer(context.Context, *CreateCustomerRequest) (*CreateCustomerResponse, error)
 	// ListEntries lists an account's journal entries, oldest first.
 	ListEntries(context.Context, *ListEntriesRequest) (*ListEntriesResponse, error)
 	mustEmbedUnimplementedLedgerServiceServer()
@@ -209,6 +249,12 @@ func (UnimplementedLedgerServiceServer) CaptureHold(context.Context, *CaptureHol
 }
 func (UnimplementedLedgerServiceServer) ReleaseHold(context.Context, *ReleaseHoldRequest) (*ReleaseHoldResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReleaseHold not implemented")
+}
+func (UnimplementedLedgerServiceServer) Transfer(context.Context, *TransferRequest) (*TransferResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Transfer not implemented")
+}
+func (UnimplementedLedgerServiceServer) CreateCustomer(context.Context, *CreateCustomerRequest) (*CreateCustomerResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateCustomer not implemented")
 }
 func (UnimplementedLedgerServiceServer) ListEntries(context.Context, *ListEntriesRequest) (*ListEntriesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListEntries not implemented")
@@ -342,6 +388,42 @@ func _LedgerService_ReleaseHold_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LedgerService_Transfer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TransferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LedgerServiceServer).Transfer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LedgerService_Transfer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LedgerServiceServer).Transfer(ctx, req.(*TransferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LedgerService_CreateCustomer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateCustomerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LedgerServiceServer).CreateCustomer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LedgerService_CreateCustomer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LedgerServiceServer).CreateCustomer(ctx, req.(*CreateCustomerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _LedgerService_ListEntries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListEntriesRequest)
 	if err := dec(in); err != nil {
@@ -390,6 +472,14 @@ var LedgerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReleaseHold",
 			Handler:    _LedgerService_ReleaseHold_Handler,
+		},
+		{
+			MethodName: "Transfer",
+			Handler:    _LedgerService_Transfer_Handler,
+		},
+		{
+			MethodName: "CreateCustomer",
+			Handler:    _LedgerService_CreateCustomer_Handler,
 		},
 		{
 			MethodName: "ListEntries",

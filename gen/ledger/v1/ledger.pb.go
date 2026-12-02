@@ -236,6 +236,8 @@ const (
 	TransactionKind_TRANSACTION_KIND_DEPOSIT TransactionKind = 1
 	// A captured hold.
 	TransactionKind_TRANSACTION_KIND_TRANSFER TransactionKind = 2
+	// An instant transfer between two customer accounts, without a hold.
+	TransactionKind_TRANSACTION_KIND_INTERNAL TransactionKind = 3
 )
 
 // Enum value maps for TransactionKind.
@@ -244,11 +246,13 @@ var (
 		0: "TRANSACTION_KIND_UNSPECIFIED",
 		1: "TRANSACTION_KIND_DEPOSIT",
 		2: "TRANSACTION_KIND_TRANSFER",
+		3: "TRANSACTION_KIND_INTERNAL",
 	}
 	TransactionKind_value = map[string]int32{
 		"TRANSACTION_KIND_UNSPECIFIED": 0,
 		"TRANSACTION_KIND_DEPOSIT":     1,
 		"TRANSACTION_KIND_TRANSFER":    2,
+		"TRANSACTION_KIND_INTERNAL":    3,
 	}
 )
 
@@ -295,8 +299,11 @@ type Account struct {
 	AvailableMinor int64                  `protobuf:"varint,7,opt,name=available_minor,json=availableMinor,proto3" json:"available_minor,omitempty"`
 	CreatedAt      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The customer the account belongs to; empty for an account opened
+	// without one.
+	CustomerId    string `protobuf:"bytes,10,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Account) Reset() {
@@ -390,6 +397,13 @@ func (x *Account) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *Account) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
 }
 
 // Hold reserves money on a source account for one transfer.
@@ -611,7 +625,8 @@ type Transaction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Kind  TransactionKind        `protobuf:"varint,2,opt,name=kind,proto3,enum=ledger.v1.TransactionKind" json:"kind,omitempty"`
-	// The captured hold of a transfer; empty for a deposit.
+	// The captured hold of a transfer; empty for a deposit and an internal
+	// transfer.
 	HoldId        string                 `protobuf:"bytes,3,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
 	Currency      string                 `protobuf:"bytes,4,opt,name=currency,proto3" json:"currency,omitempty"`
 	Entries       []*Entry               `protobuf:"bytes,5,rep,name=entries,proto3" json:"entries,omitempty"`
@@ -1351,6 +1366,313 @@ func (x *ReleaseHoldResponse) GetHold() *Hold {
 	return nil
 }
 
+// TransferRequest moves money between two customer accounts at once.
+type TransferRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey       string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	AccountId            string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	DestinationAccountId string                 `protobuf:"bytes,3,opt,name=destination_account_id,json=destinationAccountId,proto3" json:"destination_account_id,omitempty"`
+	AmountMinor          int64                  `protobuf:"varint,4,opt,name=amount_minor,json=amountMinor,proto3" json:"amount_minor,omitempty"`
+	Currency             string                 `protobuf:"bytes,5,opt,name=currency,proto3" json:"currency,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *TransferRequest) Reset() {
+	*x = TransferRequest{}
+	mi := &file_ledger_v1_ledger_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TransferRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TransferRequest) ProtoMessage() {}
+
+func (x *TransferRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ledger_v1_ledger_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TransferRequest.ProtoReflect.Descriptor instead.
+func (*TransferRequest) Descriptor() ([]byte, []int) {
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *TransferRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *TransferRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *TransferRequest) GetDestinationAccountId() string {
+	if x != nil {
+		return x.DestinationAccountId
+	}
+	return ""
+}
+
+func (x *TransferRequest) GetAmountMinor() int64 {
+	if x != nil {
+		return x.AmountMinor
+	}
+	return 0
+}
+
+func (x *TransferRequest) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+// TransferResponse is the transaction that moved the money.
+type TransferResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Transaction   *Transaction           `protobuf:"bytes,1,opt,name=transaction,proto3" json:"transaction,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TransferResponse) Reset() {
+	*x = TransferResponse{}
+	mi := &file_ledger_v1_ledger_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TransferResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TransferResponse) ProtoMessage() {}
+
+func (x *TransferResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ledger_v1_ledger_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TransferResponse.ProtoReflect.Descriptor instead.
+func (*TransferResponse) Descriptor() ([]byte, []int) {
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TransferResponse) GetTransaction() *Transaction {
+	if x != nil {
+		return x.Transaction
+	}
+	return nil
+}
+
+// Customer is a client of the bank.
+type Customer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Customer) Reset() {
+	*x = Customer{}
+	mi := &file_ledger_v1_ledger_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Customer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Customer) ProtoMessage() {}
+
+func (x *Customer) ProtoReflect() protoreflect.Message {
+	mi := &file_ledger_v1_ledger_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Customer.ProtoReflect.Descriptor instead.
+func (*Customer) Descriptor() ([]byte, []int) {
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *Customer) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Customer) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Customer) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+// CreateCustomerRequest creates a customer with a first account.
+type CreateCustomerRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	// The customer's name, also the name of the first account.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The currency of the first account.
+	Currency            string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	InitialDepositMinor int64  `protobuf:"varint,4,opt,name=initial_deposit_minor,json=initialDepositMinor,proto3" json:"initial_deposit_minor,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *CreateCustomerRequest) Reset() {
+	*x = CreateCustomerRequest{}
+	mi := &file_ledger_v1_ledger_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateCustomerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateCustomerRequest) ProtoMessage() {}
+
+func (x *CreateCustomerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ledger_v1_ledger_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateCustomerRequest.ProtoReflect.Descriptor instead.
+func (*CreateCustomerRequest) Descriptor() ([]byte, []int) {
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *CreateCustomerRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *CreateCustomerRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateCustomerRequest) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *CreateCustomerRequest) GetInitialDepositMinor() int64 {
+	if x != nil {
+		return x.InitialDepositMinor
+	}
+	return 0
+}
+
+// CreateCustomerResponse is the customer and their first account.
+type CreateCustomerResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Customer      *Customer              `protobuf:"bytes,1,opt,name=customer,proto3" json:"customer,omitempty"`
+	Account       *Account               `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateCustomerResponse) Reset() {
+	*x = CreateCustomerResponse{}
+	mi := &file_ledger_v1_ledger_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateCustomerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateCustomerResponse) ProtoMessage() {}
+
+func (x *CreateCustomerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ledger_v1_ledger_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateCustomerResponse.ProtoReflect.Descriptor instead.
+func (*CreateCustomerResponse) Descriptor() ([]byte, []int) {
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CreateCustomerResponse) GetCustomer() *Customer {
+	if x != nil {
+		return x.Customer
+	}
+	return nil
+}
+
+func (x *CreateCustomerResponse) GetAccount() *Account {
+	if x != nil {
+		return x.Account
+	}
+	return nil
+}
+
 // ListEntriesRequest asks for one page of an account's entries.
 type ListEntriesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1363,7 +1685,7 @@ type ListEntriesRequest struct {
 
 func (x *ListEntriesRequest) Reset() {
 	*x = ListEntriesRequest{}
-	mi := &file_ledger_v1_ledger_proto_msgTypes[16]
+	mi := &file_ledger_v1_ledger_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1375,7 +1697,7 @@ func (x *ListEntriesRequest) String() string {
 func (*ListEntriesRequest) ProtoMessage() {}
 
 func (x *ListEntriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ledger_v1_ledger_proto_msgTypes[16]
+	mi := &file_ledger_v1_ledger_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1388,7 +1710,7 @@ func (x *ListEntriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntriesRequest.ProtoReflect.Descriptor instead.
 func (*ListEntriesRequest) Descriptor() ([]byte, []int) {
-	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{16}
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListEntriesRequest) GetAccountId() string {
@@ -1423,7 +1745,7 @@ type ListEntriesResponse struct {
 
 func (x *ListEntriesResponse) Reset() {
 	*x = ListEntriesResponse{}
-	mi := &file_ledger_v1_ledger_proto_msgTypes[17]
+	mi := &file_ledger_v1_ledger_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1435,7 +1757,7 @@ func (x *ListEntriesResponse) String() string {
 func (*ListEntriesResponse) ProtoMessage() {}
 
 func (x *ListEntriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ledger_v1_ledger_proto_msgTypes[17]
+	mi := &file_ledger_v1_ledger_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1448,7 +1770,7 @@ func (x *ListEntriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntriesResponse.ProtoReflect.Descriptor instead.
 func (*ListEntriesResponse) Descriptor() ([]byte, []int) {
-	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{17}
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListEntriesResponse) GetEntries() []*Entry {
@@ -1469,7 +1791,7 @@ var File_ledger_v1_ledger_proto protoreflect.FileDescriptor
 
 const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\n" +
-	"\x16ledger/v1/ledger.proto\x12\tledger.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\x02\n" +
+	"\x16ledger/v1/ledger.proto\x12\tledger.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf7\x02\n" +
 	"\aAccount\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -1482,7 +1804,10 @@ const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xd8\x03\n" +
+	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x1f\n" +
+	"\vcustomer_id\x18\n" +
+	" \x01(\tR\n" +
+	"customerId\"\xd8\x03\n" +
 	"\x04Hold\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1557,7 +1882,29 @@ const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\ahold_id\x18\x02 \x01(\tR\x06holdId\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\":\n" +
 	"\x13ReleaseHoldResponse\x12#\n" +
-	"\x04hold\x18\x01 \x01(\v2\x0f.ledger.v1.HoldR\x04hold\"o\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.ledger.v1.HoldR\x04hold\"\xce\x01\n" +
+	"\x0fTransferRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x02 \x01(\tR\taccountId\x124\n" +
+	"\x16destination_account_id\x18\x03 \x01(\tR\x14destinationAccountId\x12!\n" +
+	"\famount_minor\x18\x04 \x01(\x03R\vamountMinor\x12\x1a\n" +
+	"\bcurrency\x18\x05 \x01(\tR\bcurrency\"L\n" +
+	"\x10TransferResponse\x128\n" +
+	"\vtransaction\x18\x01 \x01(\v2\x16.ledger.v1.TransactionR\vtransaction\"i\n" +
+	"\bCustomer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
+	"\n" +
+	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xa4\x01\n" +
+	"\x15CreateCustomerRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bcurrency\x18\x03 \x01(\tR\bcurrency\x122\n" +
+	"\x15initial_deposit_minor\x18\x04 \x01(\x03R\x13initialDepositMinor\"w\n" +
+	"\x16CreateCustomerResponse\x12/\n" +
+	"\bcustomer\x18\x01 \x01(\v2\x13.ledger.v1.CustomerR\bcustomer\x12,\n" +
+	"\aaccount\x18\x02 \x01(\v2\x12.ledger.v1.AccountR\aaccount\"o\n" +
 	"\x12ListEntriesRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
@@ -1586,11 +1933,12 @@ const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\x17HOLD_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12HOLD_STATUS_ACTIVE\x10\x01\x12\x18\n" +
 	"\x14HOLD_STATUS_CAPTURED\x10\x02\x12\x18\n" +
-	"\x14HOLD_STATUS_RELEASED\x10\x03*p\n" +
+	"\x14HOLD_STATUS_RELEASED\x10\x03*\x8f\x01\n" +
 	"\x0fTransactionKind\x12 \n" +
 	"\x1cTRANSACTION_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18TRANSACTION_KIND_DEPOSIT\x10\x01\x12\x1d\n" +
-	"\x19TRANSACTION_KIND_TRANSFER\x10\x022\xab\x04\n" +
+	"\x19TRANSACTION_KIND_TRANSFER\x10\x02\x12\x1d\n" +
+	"\x19TRANSACTION_KIND_INTERNAL\x10\x032\xc7\x05\n" +
 	"\rLedgerService\x12L\n" +
 	"\vOpenAccount\x12\x1d.ledger.v1.OpenAccountRequest\x1a\x1e.ledger.v1.OpenAccountResponse\x12I\n" +
 	"\n" +
@@ -1598,7 +1946,9 @@ const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\fListAccounts\x12\x1e.ledger.v1.ListAccountsRequest\x1a\x1f.ledger.v1.ListAccountsResponse\x12F\n" +
 	"\tPlaceHold\x12\x1b.ledger.v1.PlaceHoldRequest\x1a\x1c.ledger.v1.PlaceHoldResponse\x12L\n" +
 	"\vCaptureHold\x12\x1d.ledger.v1.CaptureHoldRequest\x1a\x1e.ledger.v1.CaptureHoldResponse\x12L\n" +
-	"\vReleaseHold\x12\x1d.ledger.v1.ReleaseHoldRequest\x1a\x1e.ledger.v1.ReleaseHoldResponse\x12L\n" +
+	"\vReleaseHold\x12\x1d.ledger.v1.ReleaseHoldRequest\x1a\x1e.ledger.v1.ReleaseHoldResponse\x12C\n" +
+	"\bTransfer\x12\x1a.ledger.v1.TransferRequest\x1a\x1b.ledger.v1.TransferResponse\x12U\n" +
+	"\x0eCreateCustomer\x12 .ledger.v1.CreateCustomerRequest\x1a!.ledger.v1.CreateCustomerResponse\x12L\n" +
 	"\vListEntries\x12\x1d.ledger.v1.ListEntriesRequest\x1a\x1e.ledger.v1.ListEntriesResponseBGZEgithub.com/aleksbeloushkin-srb/pinkponies-bank/gen/ledger/v1;ledgerv1b\x06proto3"
 
 var (
@@ -1614,73 +1964,86 @@ func file_ledger_v1_ledger_proto_rawDescGZIP() []byte {
 }
 
 var file_ledger_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_ledger_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_ledger_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_ledger_v1_ledger_proto_goTypes = []any{
-	(ErrorReason)(0),              // 0: ledger.v1.ErrorReason
-	(AccountKind)(0),              // 1: ledger.v1.AccountKind
-	(HoldStatus)(0),               // 2: ledger.v1.HoldStatus
-	(TransactionKind)(0),          // 3: ledger.v1.TransactionKind
-	(*Account)(nil),               // 4: ledger.v1.Account
-	(*Hold)(nil),                  // 5: ledger.v1.Hold
-	(*Entry)(nil),                 // 6: ledger.v1.Entry
-	(*Transaction)(nil),           // 7: ledger.v1.Transaction
-	(*OpenAccountRequest)(nil),    // 8: ledger.v1.OpenAccountRequest
-	(*OpenAccountResponse)(nil),   // 9: ledger.v1.OpenAccountResponse
-	(*GetAccountRequest)(nil),     // 10: ledger.v1.GetAccountRequest
-	(*GetAccountResponse)(nil),    // 11: ledger.v1.GetAccountResponse
-	(*ListAccountsRequest)(nil),   // 12: ledger.v1.ListAccountsRequest
-	(*ListAccountsResponse)(nil),  // 13: ledger.v1.ListAccountsResponse
-	(*PlaceHoldRequest)(nil),      // 14: ledger.v1.PlaceHoldRequest
-	(*PlaceHoldResponse)(nil),     // 15: ledger.v1.PlaceHoldResponse
-	(*CaptureHoldRequest)(nil),    // 16: ledger.v1.CaptureHoldRequest
-	(*CaptureHoldResponse)(nil),   // 17: ledger.v1.CaptureHoldResponse
-	(*ReleaseHoldRequest)(nil),    // 18: ledger.v1.ReleaseHoldRequest
-	(*ReleaseHoldResponse)(nil),   // 19: ledger.v1.ReleaseHoldResponse
-	(*ListEntriesRequest)(nil),    // 20: ledger.v1.ListEntriesRequest
-	(*ListEntriesResponse)(nil),   // 21: ledger.v1.ListEntriesResponse
-	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 23: google.protobuf.Duration
+	(ErrorReason)(0),               // 0: ledger.v1.ErrorReason
+	(AccountKind)(0),               // 1: ledger.v1.AccountKind
+	(HoldStatus)(0),                // 2: ledger.v1.HoldStatus
+	(TransactionKind)(0),           // 3: ledger.v1.TransactionKind
+	(*Account)(nil),                // 4: ledger.v1.Account
+	(*Hold)(nil),                   // 5: ledger.v1.Hold
+	(*Entry)(nil),                  // 6: ledger.v1.Entry
+	(*Transaction)(nil),            // 7: ledger.v1.Transaction
+	(*OpenAccountRequest)(nil),     // 8: ledger.v1.OpenAccountRequest
+	(*OpenAccountResponse)(nil),    // 9: ledger.v1.OpenAccountResponse
+	(*GetAccountRequest)(nil),      // 10: ledger.v1.GetAccountRequest
+	(*GetAccountResponse)(nil),     // 11: ledger.v1.GetAccountResponse
+	(*ListAccountsRequest)(nil),    // 12: ledger.v1.ListAccountsRequest
+	(*ListAccountsResponse)(nil),   // 13: ledger.v1.ListAccountsResponse
+	(*PlaceHoldRequest)(nil),       // 14: ledger.v1.PlaceHoldRequest
+	(*PlaceHoldResponse)(nil),      // 15: ledger.v1.PlaceHoldResponse
+	(*CaptureHoldRequest)(nil),     // 16: ledger.v1.CaptureHoldRequest
+	(*CaptureHoldResponse)(nil),    // 17: ledger.v1.CaptureHoldResponse
+	(*ReleaseHoldRequest)(nil),     // 18: ledger.v1.ReleaseHoldRequest
+	(*ReleaseHoldResponse)(nil),    // 19: ledger.v1.ReleaseHoldResponse
+	(*TransferRequest)(nil),        // 20: ledger.v1.TransferRequest
+	(*TransferResponse)(nil),       // 21: ledger.v1.TransferResponse
+	(*Customer)(nil),               // 22: ledger.v1.Customer
+	(*CreateCustomerRequest)(nil),  // 23: ledger.v1.CreateCustomerRequest
+	(*CreateCustomerResponse)(nil), // 24: ledger.v1.CreateCustomerResponse
+	(*ListEntriesRequest)(nil),     // 25: ledger.v1.ListEntriesRequest
+	(*ListEntriesResponse)(nil),    // 26: ledger.v1.ListEntriesResponse
+	(*timestamppb.Timestamp)(nil),  // 27: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),    // 28: google.protobuf.Duration
 }
 var file_ledger_v1_ledger_proto_depIdxs = []int32{
 	1,  // 0: ledger.v1.Account.kind:type_name -> ledger.v1.AccountKind
-	22, // 1: ledger.v1.Account.created_at:type_name -> google.protobuf.Timestamp
-	22, // 2: ledger.v1.Account.updated_at:type_name -> google.protobuf.Timestamp
+	27, // 1: ledger.v1.Account.created_at:type_name -> google.protobuf.Timestamp
+	27, // 2: ledger.v1.Account.updated_at:type_name -> google.protobuf.Timestamp
 	2,  // 3: ledger.v1.Hold.status:type_name -> ledger.v1.HoldStatus
-	22, // 4: ledger.v1.Hold.expires_at:type_name -> google.protobuf.Timestamp
-	22, // 5: ledger.v1.Hold.created_at:type_name -> google.protobuf.Timestamp
-	22, // 6: ledger.v1.Hold.updated_at:type_name -> google.protobuf.Timestamp
-	22, // 7: ledger.v1.Entry.created_at:type_name -> google.protobuf.Timestamp
+	27, // 4: ledger.v1.Hold.expires_at:type_name -> google.protobuf.Timestamp
+	27, // 5: ledger.v1.Hold.created_at:type_name -> google.protobuf.Timestamp
+	27, // 6: ledger.v1.Hold.updated_at:type_name -> google.protobuf.Timestamp
+	27, // 7: ledger.v1.Entry.created_at:type_name -> google.protobuf.Timestamp
 	3,  // 8: ledger.v1.Transaction.kind:type_name -> ledger.v1.TransactionKind
 	6,  // 9: ledger.v1.Transaction.entries:type_name -> ledger.v1.Entry
-	22, // 10: ledger.v1.Transaction.created_at:type_name -> google.protobuf.Timestamp
+	27, // 10: ledger.v1.Transaction.created_at:type_name -> google.protobuf.Timestamp
 	4,  // 11: ledger.v1.OpenAccountResponse.account:type_name -> ledger.v1.Account
 	4,  // 12: ledger.v1.GetAccountResponse.account:type_name -> ledger.v1.Account
 	4,  // 13: ledger.v1.ListAccountsResponse.accounts:type_name -> ledger.v1.Account
-	23, // 14: ledger.v1.PlaceHoldRequest.ttl:type_name -> google.protobuf.Duration
+	28, // 14: ledger.v1.PlaceHoldRequest.ttl:type_name -> google.protobuf.Duration
 	5,  // 15: ledger.v1.PlaceHoldResponse.hold:type_name -> ledger.v1.Hold
 	5,  // 16: ledger.v1.CaptureHoldResponse.hold:type_name -> ledger.v1.Hold
 	7,  // 17: ledger.v1.CaptureHoldResponse.transaction:type_name -> ledger.v1.Transaction
 	5,  // 18: ledger.v1.ReleaseHoldResponse.hold:type_name -> ledger.v1.Hold
-	6,  // 19: ledger.v1.ListEntriesResponse.entries:type_name -> ledger.v1.Entry
-	8,  // 20: ledger.v1.LedgerService.OpenAccount:input_type -> ledger.v1.OpenAccountRequest
-	10, // 21: ledger.v1.LedgerService.GetAccount:input_type -> ledger.v1.GetAccountRequest
-	12, // 22: ledger.v1.LedgerService.ListAccounts:input_type -> ledger.v1.ListAccountsRequest
-	14, // 23: ledger.v1.LedgerService.PlaceHold:input_type -> ledger.v1.PlaceHoldRequest
-	16, // 24: ledger.v1.LedgerService.CaptureHold:input_type -> ledger.v1.CaptureHoldRequest
-	18, // 25: ledger.v1.LedgerService.ReleaseHold:input_type -> ledger.v1.ReleaseHoldRequest
-	20, // 26: ledger.v1.LedgerService.ListEntries:input_type -> ledger.v1.ListEntriesRequest
-	9,  // 27: ledger.v1.LedgerService.OpenAccount:output_type -> ledger.v1.OpenAccountResponse
-	11, // 28: ledger.v1.LedgerService.GetAccount:output_type -> ledger.v1.GetAccountResponse
-	13, // 29: ledger.v1.LedgerService.ListAccounts:output_type -> ledger.v1.ListAccountsResponse
-	15, // 30: ledger.v1.LedgerService.PlaceHold:output_type -> ledger.v1.PlaceHoldResponse
-	17, // 31: ledger.v1.LedgerService.CaptureHold:output_type -> ledger.v1.CaptureHoldResponse
-	19, // 32: ledger.v1.LedgerService.ReleaseHold:output_type -> ledger.v1.ReleaseHoldResponse
-	21, // 33: ledger.v1.LedgerService.ListEntries:output_type -> ledger.v1.ListEntriesResponse
-	27, // [27:34] is the sub-list for method output_type
-	20, // [20:27] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	7,  // 19: ledger.v1.TransferResponse.transaction:type_name -> ledger.v1.Transaction
+	27, // 20: ledger.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
+	22, // 21: ledger.v1.CreateCustomerResponse.customer:type_name -> ledger.v1.Customer
+	4,  // 22: ledger.v1.CreateCustomerResponse.account:type_name -> ledger.v1.Account
+	6,  // 23: ledger.v1.ListEntriesResponse.entries:type_name -> ledger.v1.Entry
+	8,  // 24: ledger.v1.LedgerService.OpenAccount:input_type -> ledger.v1.OpenAccountRequest
+	10, // 25: ledger.v1.LedgerService.GetAccount:input_type -> ledger.v1.GetAccountRequest
+	12, // 26: ledger.v1.LedgerService.ListAccounts:input_type -> ledger.v1.ListAccountsRequest
+	14, // 27: ledger.v1.LedgerService.PlaceHold:input_type -> ledger.v1.PlaceHoldRequest
+	16, // 28: ledger.v1.LedgerService.CaptureHold:input_type -> ledger.v1.CaptureHoldRequest
+	18, // 29: ledger.v1.LedgerService.ReleaseHold:input_type -> ledger.v1.ReleaseHoldRequest
+	20, // 30: ledger.v1.LedgerService.Transfer:input_type -> ledger.v1.TransferRequest
+	23, // 31: ledger.v1.LedgerService.CreateCustomer:input_type -> ledger.v1.CreateCustomerRequest
+	25, // 32: ledger.v1.LedgerService.ListEntries:input_type -> ledger.v1.ListEntriesRequest
+	9,  // 33: ledger.v1.LedgerService.OpenAccount:output_type -> ledger.v1.OpenAccountResponse
+	11, // 34: ledger.v1.LedgerService.GetAccount:output_type -> ledger.v1.GetAccountResponse
+	13, // 35: ledger.v1.LedgerService.ListAccounts:output_type -> ledger.v1.ListAccountsResponse
+	15, // 36: ledger.v1.LedgerService.PlaceHold:output_type -> ledger.v1.PlaceHoldResponse
+	17, // 37: ledger.v1.LedgerService.CaptureHold:output_type -> ledger.v1.CaptureHoldResponse
+	19, // 38: ledger.v1.LedgerService.ReleaseHold:output_type -> ledger.v1.ReleaseHoldResponse
+	21, // 39: ledger.v1.LedgerService.Transfer:output_type -> ledger.v1.TransferResponse
+	24, // 40: ledger.v1.LedgerService.CreateCustomer:output_type -> ledger.v1.CreateCustomerResponse
+	26, // 41: ledger.v1.LedgerService.ListEntries:output_type -> ledger.v1.ListEntriesResponse
+	33, // [33:42] is the sub-list for method output_type
+	24, // [24:33] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_ledger_v1_ledger_proto_init() }
@@ -1694,7 +2057,7 @@ func file_ledger_v1_ledger_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ledger_v1_ledger_proto_rawDesc), len(file_ledger_v1_ledger_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   18,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

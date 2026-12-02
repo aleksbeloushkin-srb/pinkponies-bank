@@ -51,7 +51,7 @@ services:
     command:
       - |
         set -e
-        for spec in transfers.events:3 transfers.events.dlq:1; do
+        for spec in transfers.events:3 transfers.events.dlq:1 customers.events:3 customers.events.dlq:1; do
           topic=$${spec%%:*}; partitions=$${spec##*:}
           rpk topic create "$$topic" -p "$$partitions" -r 1 -X brokers=redpanda:9092 ||
             rpk topic describe "$$topic" -X brokers=redpanda:9092 >/dev/null

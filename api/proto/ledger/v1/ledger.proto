@@ -49,6 +49,15 @@ service LedgerService {
   // ReleaseHold gives a held amount back to the source account. Releasing a
   // released hold, under any key, is a replay.
   rpc ReleaseHold(ReleaseHoldRequest) returns (ReleaseHoldResponse);
+  // Transfer moves an amount between two customer accounts of one currency
+  // at once, as one balanced transaction, without a hold. It fails with
+  // INSUFFICIENT_FUNDS when the source's available balance is too low.
+  rpc Transfer(TransferRequest) returns (TransferResponse);
+  // CreateCustomer creates a customer and opens their first account, funded
+  // from the treasury when initial_deposit_minor is positive, in one
+  // transaction that also records a customer.created event for the
+  // customers.events topic.
+  rpc CreateCustomer(CreateCustomerRequest) returns (CreateCustomerResponse);
   // ListEntries lists an account's journal entries, oldest first.
   rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
 }
@@ -97,6 +106,9 @@ message Account {
   int64 available_minor = 7;
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp updated_at = 9;
+  // The customer the account belongs to; empty for an account opened
+  // without one.
+  string customer_id = 10;
 }
 
 // HoldStatus is the lifecycle state of a hold.
@@ -131,6 +143,8 @@ enum TransactionKind {
   TRANSACTION_KIND_DEPOSIT = 1;
   // A captured hold.
   TRANSACTION_KIND_TRANSFER = 2;
+  // An instant transfer between two customer accounts, without a hold.
+  TRANSACTION_KIND_INTERNAL = 3;
 }
 
 // Entry is one line of the journal.
@@ -149,7 +163,8 @@ message Entry {
 message Transaction {
   string id = 1;
   TransactionKind kind = 2;
-  // The captured hold of a transfer; empty for a deposit.
+  // The captured hold of a transfer; empty for a deposit and an internal
+  // transfer.
   string hold_id = 3;
   string currency = 4;
   repeated Entry entries = 5;
@@ -235,6 +250,43 @@ message ReleaseHoldRequest {
 // ReleaseHoldResponse is the released hold.
 message ReleaseHoldResponse {
   Hold hold = 1;
+}
+
+// TransferRequest moves money between two customer accounts at once.
+message TransferRequest {
+  string idempotency_key = 1;
+  string account_id = 2;
+  string destination_account_id = 3;
+  int64 amount_minor = 4;
+  string currency = 5;
+}
+
+// TransferResponse is the transaction that moved the money.
+message TransferResponse {
+  Transaction transaction = 1;
+}
+
+// Customer is a client of the bank.
+message Customer {
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+// CreateCustomerRequest creates a customer with a first account.
+message CreateCustomerRequest {
+  string idempotency_key = 1;
+  // The customer's name, also the name of the first account.
+  string name = 2;
+  // The currency of the first account.
+  string currency = 3;
+  int64 initial_deposit_minor = 4;
+}
+
+// CreateCustomerResponse is the customer and their first account.
+message CreateCustomerResponse {
+  Customer customer = 1;
+  Account account = 2;
 }
 
 // ListEntriesRequest asks for one page of an account's entries.
