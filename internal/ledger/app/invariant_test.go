@@ -14,7 +14,7 @@ import (
 )
 
 // TestRandomOperationsKeepTheBooksBalanced runs a seeded random mix of holds,
-// captures, releases, expiries and replays, and checks the ledger's
+// captures, releases, expiries, internal transfers, new customers and replays, and checks the ledger's
 // invariants after every step:
 //
 //   - the posted balances of all accounts, treasury included, sum to zero;
@@ -35,11 +35,15 @@ func TestRandomOperationsKeepTheBooksBalanced(t *testing.T) {
 			for i := range 4 {
 				accounts = append(accounts, f.open(t, fmt.Sprint("acct-", i), rng.Int64N(5_000)))
 			}
-			var holds []uuid.UUID
+			var (
+				holds     []uuid.UUID
+				transfers []TransferRequest
+				customers []CreateCustomerRequest
+			)
 			ctx := context.Background()
 			for step := range 300 {
 				key := fmt.Sprint("op-", step)
-				switch op := rng.IntN(6); {
+				switch op := rng.IntN(9); {
 				case op <= 1:
 					src, dst := rng.IntN(4), rng.IntN(4)
 					if src == dst {
@@ -71,6 +75,45 @@ func TestRandomOperationsKeepTheBooksBalanced(t *testing.T) {
 				case op == 5:
 					if _, err := f.svc.ReleaseExpiredHolds(ctx, 3); err != nil {
 						t.Fatalf("step %d: sweep: %v", step, err)
+					}
+				case op == 6:
+					src, dst := rng.IntN(4), rng.IntN(4)
+					if src == dst {
+						continue
+					}
+					req := TransferRequest{
+						IdempotencyKey: key, AccountID: accounts[src].ID, DestinationID: accounts[dst].ID,
+						AmountMinor: 1 + rng.Int64N(2_000), Currency: "EUR",
+					}
+					_, err := f.svc.Transfer(ctx, req)
+					if err == nil {
+						transfers = append(transfers, req)
+					} else if !errors.Is(err, ledger.ErrInsufficientFunds) {
+						t.Fatalf("step %d: Transfer: %v", step, err)
+					}
+				case op == 7 && len(transfers) > 0:
+					req := transfers[rng.IntN(len(transfers))]
+					res, err := f.svc.Transfer(ctx, req)
+					if err != nil || !res.Replayed {
+						t.Fatalf("step %d: replay of %s: replayed %v, %v", step, req.IdempotencyKey, res.Replayed, err)
+					}
+				case op == 8:
+					// A new customer, or a replay of an earlier one: a replay
+					// must not fund the account a second time.
+					req := CreateCustomerRequest{IdempotencyKey: key, Name: "Customer " + key, Currency: "EUR",
+						InitialDepositMinor: rng.Int64N(3_000)}
+					if len(customers) > 0 && rng.IntN(2) == 0 {
+						req = customers[rng.IntN(len(customers))]
+					}
+					res, err := f.svc.CreateCustomer(ctx, req)
+					if err != nil {
+						t.Fatalf("step %d: CreateCustomer: %v", step, err)
+					}
+					if res.Replayed != (req.IdempotencyKey != key) {
+						t.Fatalf("step %d: CreateCustomer %s: replayed %v", step, req.IdempotencyKey, res.Replayed)
+					}
+					if !res.Replayed {
+						customers = append(customers, req)
 					}
 				}
 				checkBooks(t, f.store, step)

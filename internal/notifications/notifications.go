@@ -2,8 +2,9 @@
 // what to tell which account when a transfer changes, and the delivery of
 // each notification over a channel.
 //
-// The service consumes the transfers.events topic (api/events/v1) and
-// imports nothing else of the transfers service.
+// The service consumes the transfers.events topic (api/events/v1) and the
+// customers.events topic (api/events/customers/v1), and imports nothing
+// else of the services that publish them.
 package notifications
 
 import (
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	customersv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/customers/v1"
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
 )
 
@@ -41,10 +43,12 @@ const (
 	KindReceived Kind = "transfer_received"
 	KindRejected Kind = "transfer_rejected"
 	KindCanceled Kind = "transfer_canceled"
+	// KindWelcome greets a new customer on their first account.
+	KindWelcome Kind = "customer_welcome"
 )
 
 // Kinds lists every kind.
-var Kinds = []Kind{KindAccepted, KindSent, KindReceived, KindRejected, KindCanceled}
+var Kinds = []Kind{KindAccepted, KindSent, KindReceived, KindRejected, KindCanceled, KindWelcome}
 
 // DeliveryState is the state of one notification on one channel.
 type DeliveryState string
@@ -127,6 +131,23 @@ func ForEvent(e eventsv1.TransferEvent, newID func() (uuid.UUID, error), now tim
 		})
 	}
 	return out, nil
+}
+
+// ForCustomerEvent returns the notification a customer event produces: a
+// welcome on the first account of a new customer. It is about no transfer.
+func ForCustomerEvent(e customersv1.CustomerEvent, newID func() (uuid.UUID, error), now time.Time) ([]Notification, error) {
+	if e.Type != customersv1.CustomerCreated {
+		return nil, nil
+	}
+	id, err := newID()
+	if err != nil {
+		return nil, fmt.Errorf("generate notification id: %w", err)
+	}
+	c := e.Customer
+	return []Notification{{
+		ID: id, EventID: e.ID, AccountID: c.AccountID, Kind: KindWelcome, CreatedAt: now,
+		Message: fmt.Sprintf("Welcome to Pinkponies Bank, %s! Your %s account %s is open.", c.Name, c.Currency, short(c.AccountID)),
+	}}, nil
 }
 
 var reasons = map[string]string{

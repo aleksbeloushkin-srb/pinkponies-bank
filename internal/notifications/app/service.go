@@ -1,5 +1,5 @@
 // Package app implements the notifications use cases: turn a transfer
-// event into notifications exactly once, deliver each notification on its
+// event or a customer event into notifications exactly once, deliver each notification on its
 // channels, and list an account's notifications.
 //
 // Delivery from Kafka is at least once, so the same event can arrive
@@ -43,7 +43,9 @@ type Clock interface {
 
 // ProcessedEvent identifies a consumed event and where it came from.
 type ProcessedEvent struct {
-	EventID    uuid.UUID
+	EventID uuid.UUID
+	// TransferID is the transfer of a transfers.events event; uuid.Nil for
+	// a customer event.
 	TransferID uuid.UUID
 	Type       string
 	Topic      string
@@ -193,12 +195,24 @@ func (s *Service) HandleEvent(ctx context.Context, m Message) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	outcome, err := s.storeOnce(ctx, ProcessedEvent{
+		EventID: e.ID, TransferID: e.Transfer.ID, Type: string(e.Type),
+		Topic: m.Topic, Partition: m.Partition, Offset: m.Offset,
+	}, notes)
+	if err != nil {
+		return "", err
+	}
+	s.log.DebugContext(ctx, "event handled", "event_id", e.ID, "type", e.Type, "outcome", outcome)
+	return outcome, nil
+}
+
+// storeOnce records the event and stores its notifications with their
+// delivery tasks in one transaction, unless the event was processed before.
+// It returns OutcomeStored or OutcomeDuplicate.
+func (s *Service) storeOnce(ctx context.Context, pe ProcessedEvent, notes []notifications.Notification) (string, error) {
 	outcome := OutcomeDuplicate
-	err = s.tx.Run(ctx, func(ctx context.Context) error {
-		first, err := s.store.MarkProcessed(ctx, ProcessedEvent{
-			EventID: e.ID, TransferID: e.Transfer.ID, Type: string(e.Type),
-			Topic: m.Topic, Partition: m.Partition, Offset: m.Offset,
-		})
+	err := s.tx.Run(ctx, func(ctx context.Context) error {
+		first, err := s.store.MarkProcessed(ctx, pe)
 		if err != nil {
 			return fmt.Errorf("mark event processed: %w", err)
 		}
@@ -228,7 +242,6 @@ func (s *Service) HandleEvent(ctx context.Context, m Message) (string, error) {
 			s.metrics.NotificationCreated(n.Kind)
 		}
 	}
-	s.log.DebugContext(ctx, "event handled", "event_id", e.ID, "type", e.Type, "outcome", outcome)
 	return outcome, nil
 }
 

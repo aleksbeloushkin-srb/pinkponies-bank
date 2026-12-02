@@ -109,6 +109,12 @@ func run(ctx context.Context, stopSignals context.CancelFunc, cfg config, log *s
 		}
 	}
 	defer closeClient()
+	customersCl, err := kafka.NewClient(kafka.Config{Brokers: cfg.KafkaBrokers, ClientID: "notifications-customers"}, log,
+		consumer.Options(cfg.CustomersGroup, cfg.CustomersTopic)...)
+	if err != nil {
+		return err
+	}
+	defer customersCl.Close()
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
@@ -144,6 +150,16 @@ func run(ctx context.Context, stopSignals context.CancelFunc, cfg config, log *s
 		HandleTimeout:  cfg.ConsumerHandleTimeout,
 		CommitTimeout:  cfg.ConsumerCommitTimeout,
 	}, log).Run)
+	// The customers consumer's metrics carry a prefix: the same names twice
+	// in one registry would clash.
+	bg.Go("customers-consumer", consumer.New(customersCl, consumer.NewDeadLetterTopic(customersCl, cfg.CustomersDLQTopic),
+		svc.Customers(), consumer.NewMetrics(prometheus.WrapRegistererWithPrefix("customers_", reg)), consumer.Config{
+			MaxPollRecords: cfg.ConsumerMaxPollRecords,
+			MaxAttempts:    cfg.ConsumerMaxAttempts,
+			Backoff:        taskqueue.Backoff{Base: cfg.ConsumerRetryBase, Max: cfg.ConsumerRetryMax},
+			HandleTimeout:  cfg.ConsumerHandleTimeout,
+			CommitTimeout:  cfg.ConsumerCommitTimeout,
+		}, log).Run)
 	worker := taskqueue.NewWorker(tasks, svc, platform.SystemClock{}, tasks.Ready(), taskqueue.NewMetrics(reg, app.TaskKinds), log, taskqueue.Config{
 		Concurrency:  cfg.WorkerConcurrency,
 		IdleInterval: cfg.WorkerIdleInterval,

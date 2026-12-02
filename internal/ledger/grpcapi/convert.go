@@ -30,10 +30,11 @@ var holdStatuses = map[ledger.HoldStatus]ledgerv1.HoldStatus{
 var transactionKinds = map[ledger.TransactionKind]ledgerv1.TransactionKind{
 	ledger.KindDeposit:  ledgerv1.TransactionKind_TRANSACTION_KIND_DEPOSIT,
 	ledger.KindTransfer: ledgerv1.TransactionKind_TRANSACTION_KIND_TRANSFER,
+	ledger.KindInternal: ledgerv1.TransactionKind_TRANSACTION_KIND_INTERNAL,
 }
 
 func toAccount(a ledger.Account) *ledgerv1.Account {
-	return &ledgerv1.Account{
+	out := &ledgerv1.Account{
 		Id:             a.ID.String(),
 		Name:           a.Name,
 		Currency:       string(a.Currency),
@@ -44,6 +45,14 @@ func toAccount(a ledger.Account) *ledgerv1.Account {
 		CreatedAt:      timestamppb.New(a.CreatedAt),
 		UpdatedAt:      timestamppb.New(a.UpdatedAt),
 	}
+	if a.CustomerID != uuid.Nil {
+		out.CustomerId = a.CustomerID.String()
+	}
+	return out
+}
+
+func toCustomer(c ledger.Customer) *ledgerv1.Customer {
+	return &ledgerv1.Customer{Id: c.ID.String(), Name: c.Name, CreatedAt: timestamppb.New(c.CreatedAt)}
 }
 
 func toHold(h ledger.Hold) *ledgerv1.Hold {

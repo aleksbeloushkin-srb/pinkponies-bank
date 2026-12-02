@@ -237,6 +237,29 @@ two_more() { [ "$(notes_of "$after_poison")" = 3 ]; }
 eventually two_more || fail "no notifications after the poison message"
 ok "notifications keep flowing"
 
+log "==> a new customer gets one welcome notification"
+# The ledger speaks gRPC only; grpcurl runs in a container on the Docker
+# host's network, where the ledger's port is published.
+ledger_rpc() {
+  docker run --rm --network host -v "$PWD/api/proto:/proto:ro" fullstorydev/grpcurl:v1.9.3 \
+    -plaintext -import-path /proto -proto ledger/v1/ledger.proto -d "$2" localhost:50051 "ledger.v1.LedgerService/$1"
+}
+onboard='{"idempotency_key":"e2e-customer","name":"Dandelion Brook","currency":"EUR","initial_deposit_minor":1000}'
+customer=$(ledger_rpc CreateCustomer "$onboard") || fail "CreateCustomer failed: $customer"
+newcomer=$(jq -r '.account.id' <<<"$customer")
+[ -n "$newcomer" ] && [ "$newcomer" != null ] || fail "CreateCustomer answered $customer"
+ok "customer created with account $newcomer"
+welcomes() { curl -sS "$NOTIFY/v1/notifications?account=$newcomer" | jq '[.notifications[] | select(.kind == "customer_welcome")] | length'; }
+welcomed() { [ "$(welcomes)" = 1 ]; }
+eventually welcomed || fail "no welcome notification for the new customer"
+ok "one welcome notification"
+replay=$(ledger_rpc CreateCustomer "$onboard" 2>&1) && fail "a replay of CreateCustomer succeeded: $replay"
+grep -q AlreadyExists <<<"$replay" || fail "a replay of CreateCustomer answered: $replay"
+expect "one customer.created event in the ledger's outbox" "$(sql ledger "SELECT count(*) FROM outbox")" 1
+ledger_drained() { [ "$(sql ledger "SELECT count(*) FROM outbox WHERE published_at IS NULL")" = 0 ]; }
+eventually ledger_drained || fail "the ledger's outbox was not published"
+expect "still one welcome notification" "$(welcomes)" 1
+
 log "==> final state"
 drained() { [ "$(sql transfers "SELECT count(*) FROM outbox WHERE published_at IS NULL")" = 0 ]; }
 eventually drained || fail "outbox events left unpublished"

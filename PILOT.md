@@ -369,3 +369,19 @@ what an existing account without a customer means.
 3. Say it in English, three minutes: “Walk me through a change you made in
    an unfamiliar codebase” — what you found, what you copied, where you
    departed from the model and why.
+
+## Decisions of the reference solution
+
+**`processed_events` in notifications.** Its `transfer_id` is `NOT NULL`,
+because until now every event was about a transfer. The reference makes
+`transfer_id` nullable in `processed_events` and `notifications` with a
+compatible migration, and stores a welcome without a transfer; deduplication
+and delivery go through one shared path. A table of its own for customer
+events would have duplicated the links of notifications, deliveries and
+tasks.
+
+The price is the deploy order: the previous notifications binary cannot read
+a welcome row without a transfer in a feed. So notifications goes first, and
+the ledger's relay (`LEDGER_RELAY_ENABLED`, off by default) is switched on
+only after every notifications instance runs the new version: until then no
+`customer.created` event leaves the outbox, so no welcome row exists.

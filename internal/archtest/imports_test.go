@@ -131,12 +131,13 @@ func TestCommandsWireOnlyTheirService(t *testing.T) {
 }
 
 // The domain packages import the standard library, uuid and, for
-// notifications, the event contract: nothing about SQL, gRPC, Kafka or HTTP.
+// notifications, the event contracts it consumes: nothing about SQL, gRPC,
+// Kafka or HTTP.
 func TestDomainsAreLeaves(t *testing.T) {
 	allowed := map[string][]string{
 		"internal/ledger":        {"github.com/google/uuid"},
 		"internal/transfers":     {"github.com/google/uuid"},
-		"internal/notifications": {"github.com/google/uuid", module + "/api/events/v1"},
+		"internal/notifications": {"github.com/google/uuid", module + "/api/events/v1", module + "/api/events/customers/v1"},
 	}
 	imports := loadImports(t)
 	for dir, ok := range allowed {

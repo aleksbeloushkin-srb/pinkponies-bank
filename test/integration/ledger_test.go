@@ -24,28 +24,31 @@ import (
 
 // ledgerEnv is a ledger service on the shared ledger database.
 type ledgerEnv struct {
-	store *ledgerpg.Store
-	clock *clock
-	svc   *ledgerapp.Service
+	store  *ledgerpg.Store
+	outbox *ledgerpg.Outbox
+	clock  *clock
+	svc    *ledgerapp.Service
 }
 
 func newLedgerEnv(t *testing.T) *ledgerEnv {
 	t.Helper()
 	if _, err := ledgerDB.Exec(context.Background(),
-		`TRUNCATE entries, transactions, holds, accounts RESTART IDENTITY CASCADE`); err != nil {
+		`TRUNCATE entries, transactions, holds, accounts, customers, outbox RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	tx := txctx.New(ledgerDB)
-	e := &ledgerEnv{store: ledgerpg.NewStore(tx), clock: newClock()}
+	e := &ledgerEnv{store: ledgerpg.NewStore(tx), outbox: ledgerpg.NewOutbox(tx), clock: newClock()}
 	e.svc = ledgerapp.NewService(ledgerapp.Deps{
-		Tx:       tx,
-		Accounts: e.store,
-		Holds:    e.store,
-		Journal:  e.store,
-		Clock:    e.clock,
-		Metrics:  ledgermetrics.NewBusiness(prometheus.NewRegistry()),
-		NewID:    uuid.NewV7,
-		Logger:   discard(),
+		Tx:        tx,
+		Accounts:  e.store,
+		Customers: e.store,
+		Holds:     e.store,
+		Journal:   e.store,
+		Outbox:    e.outbox,
+		Clock:     e.clock,
+		Metrics:   ledgermetrics.NewBusiness(prometheus.NewRegistry()),
+		NewID:     uuid.NewV7,
+		Logger:    discard(),
 	}, ledgerapp.Config{DefaultHoldTTL: 15 * time.Minute, MaxHoldTTL: 24 * time.Hour})
 	return e
 }
@@ -161,6 +164,81 @@ func TestLedgerInvariantUnderConcurrentTransfers(t *testing.T) {
 	}
 	if n := count(t, ledgerDB, `SELECT count(*) FROM holds WHERE status = 'active'`); n != 0 {
 		t.Errorf("%d holds left active", n)
+	}
+}
+
+// TestLedgerHoldsAndInternalTransfersTogether mixes the two ways money
+// moves: half of 100 calls place and capture a hold, half transfer at once,
+// between the same ten accounts. A capture locks its hold and then the
+// accounts by id, an internal transfer only the accounts by id, so no
+// interleaving deadlocks, and the books balance.
+func TestLedgerHoldsAndInternalTransfersTogether(t *testing.T) {
+	e := newLedgerEnv(t)
+	const accounts, deposit, calls = 10, 10_000, 100
+	var ids []uuid.UUID
+	for i := range accounts {
+		ids = append(ids, e.open(t, fmt.Sprint("pony-", i), deposit).ID)
+	}
+
+	var (
+		wg                 sync.WaitGroup
+		captured, internal atomic.Int64
+		start              = make(chan struct{})
+		errs               = make(chan error, calls)
+	)
+	for i := range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rng := rand.New(rand.NewPCG(uint64(i), 11))
+			src := rng.IntN(accounts)
+			dst := (src + 1 + rng.IntN(accounts-1)) % accounts
+			amount := 1 + rng.Int64N(4_000)
+			ctx := context.Background()
+			<-start
+			if i%2 == 0 {
+				_, err := e.svc.Transfer(ctx, ledgerapp.TransferRequest{
+					IdempotencyKey: fmt.Sprint("internal:", i), AccountID: ids[src], DestinationID: ids[dst],
+					AmountMinor: amount, Currency: "EUR"})
+				switch {
+				case err == nil:
+					internal.Add(1)
+				case !errors.Is(err, ledger.ErrInsufficientFunds):
+					errs <- fmt.Errorf("internal %d: %w", i, err)
+				}
+				return
+			}
+			hold, err := e.svc.PlaceHold(ctx, ledgerapp.PlaceHoldRequest{
+				IdempotencyKey: fmt.Sprint("saga:", i, ":hold"), AccountID: ids[src], DestinationID: ids[dst],
+				AmountMinor: amount, Currency: "EUR"})
+			if errors.Is(err, ledger.ErrInsufficientFunds) {
+				return
+			}
+			if err != nil {
+				errs <- fmt.Errorf("saga %d: place: %w", i, err)
+				return
+			}
+			if _, err := e.svc.CaptureHold(ctx, ledgerapp.CaptureHoldRequest{
+				IdempotencyKey: fmt.Sprint("saga:", i, ":capture"), HoldID: hold.Hold.ID}); err != nil {
+				errs <- fmt.Errorf("saga %d: capture: %w", i, err)
+				return
+			}
+			captured.Add(1)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+
+	checkLedgerBooks(t, accounts*deposit)
+	if n := count(t, ledgerDB, `SELECT count(*) FROM transactions WHERE kind = 'internal'`); n != internal.Load() {
+		t.Errorf("internal transactions = %d, successful transfers = %d", n, internal.Load())
+	}
+	if n := count(t, ledgerDB, `SELECT count(*) FROM transactions WHERE kind = 'transfer'`); n != captured.Load() {
+		t.Errorf("transfer transactions = %d, captures = %d", n, captured.Load())
 	}
 }
 

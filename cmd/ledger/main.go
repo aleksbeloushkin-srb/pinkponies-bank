@@ -30,6 +30,9 @@ import (
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/ledger/postgres"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/httpserver"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafka"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafkapub"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/outbox"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/pgdb"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/pkg/txctx"
 )
@@ -109,15 +112,18 @@ func run(ctx context.Context, stopSignals context.CancelFunc, cfg config, log *s
 
 	tx := txctx.New(pool)
 	store := postgres.NewStore(tx)
+	events := postgres.NewOutbox(tx)
 	svc := app.NewService(app.Deps{
-		Tx:       tx,
-		Accounts: store,
-		Holds:    store,
-		Journal:  store,
-		Clock:    platform.SystemClock{},
-		Metrics:  metrics.NewBusiness(reg),
-		NewID:    uuid.NewV7,
-		Logger:   log,
+		Tx:        tx,
+		Accounts:  store,
+		Customers: store,
+		Holds:     store,
+		Journal:   store,
+		Outbox:    events,
+		Clock:     platform.SystemClock{},
+		Metrics:   metrics.NewBusiness(reg),
+		NewID:     uuid.NewV7,
+		Logger:    log,
 	}, app.Config{DefaultHoldTTL: cfg.HoldDefaultTTL, MaxHoldTTL: cfg.HoldMaxTTL})
 
 	if cfg.SeedFile != "" {
@@ -130,6 +136,25 @@ func run(ctx context.Context, stopSignals context.CancelFunc, cfg config, log *s
 	// while the gRPC server drains.
 	bg := platform.NewGroup(log)
 	bg.Go("hold-sweeper", app.NewSweeper(svc, cfg.SweepInterval, cfg.SweepBatch, log).Run)
+	if cfg.RelayEnabled {
+		// The relay does not wait for Kafka at start: the outbox absorbs a
+		// broker outage, and the relay catches up once it is back.
+		cl, err := kafka.NewClient(kafka.Config{Brokers: cfg.KafkaBrokers, ClientID: "ledger-relay"}, log,
+			kafkapub.ProducerOptions(cfg.PublishTimeout)...)
+		if err != nil {
+			return errors.Join(err, bg.Stop())
+		}
+		defer cl.Close()
+		relay := outbox.NewRelay(events, kafkapub.New(cl, cfg.KafkaTopic), platform.SystemClock{}, events.Ready(),
+			outbox.NewMetrics(reg), outbox.Config{
+				Interval:       cfg.RelayInterval,
+				Batch:          cfg.RelayBatch,
+				Lease:          cfg.RelayLease,
+				PublishTimeout: cfg.PublishTimeout,
+				DeliveryBound:  kafkapub.DeliveryBound(cfg.PublishTimeout),
+			}, log)
+		bg.Go("outbox-relay", relay.Run)
+	}
 
 	var ready platform.Readiness
 	admin, err := platform.StartServer("admin", httpserver.NewServer(httpserver.AdminServerConfig(cfg.AdminAddr),

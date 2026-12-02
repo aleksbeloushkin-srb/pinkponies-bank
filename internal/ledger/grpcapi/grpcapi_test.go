@@ -39,6 +39,8 @@ type fakeService struct {
 	placeHold   func(app.PlaceHoldRequest) (app.HoldResult, error)
 	captureHold func(app.CaptureHoldRequest) (app.CaptureResult, error)
 	releaseHold func(app.ReleaseHoldRequest) (app.HoldResult, error)
+	transfer    func(app.TransferRequest) (app.TransferResult, error)
+	customer    func(app.CreateCustomerRequest) (app.CreateCustomerResult, error)
 	account     func(context.Context, uuid.UUID) (ledger.Account, error)
 }
 
@@ -64,6 +66,14 @@ func (f *fakeService) CaptureHold(_ context.Context, req app.CaptureHoldRequest)
 
 func (f *fakeService) ReleaseHold(_ context.Context, req app.ReleaseHoldRequest) (app.HoldResult, error) {
 	return f.releaseHold(req)
+}
+
+func (f *fakeService) Transfer(_ context.Context, req app.TransferRequest) (app.TransferResult, error) {
+	return f.transfer(req)
+}
+
+func (f *fakeService) CreateCustomer(_ context.Context, req app.CreateCustomerRequest) (app.CreateCustomerResult, error) {
+	return f.customer(req)
 }
 
 func (f *fakeService) Entries(context.Context, uuid.UUID, int, string) (app.Page[ledger.Entry], error) {
@@ -324,5 +334,41 @@ func TestStopWithoutRPCsIsGraceful(t *testing.T) {
 	h := start(t, &fakeService{})
 	if forced := Stop(h.srv, time.Second); forced {
 		t.Fatal("an idle server must stop gracefully")
+	}
+}
+
+// An internal transfer: the ids reach the use case, the kind is INTERNAL
+// without a hold, and a replay is AlreadyExists with the transaction.
+func TestTransferMapsRequestAndReplay(t *testing.T) {
+	src, dst, txID := uuid.New(), uuid.New(), uuid.New()
+	replay := false
+	h := start(t, &fakeService{transfer: func(req app.TransferRequest) (app.TransferResult, error) {
+		if req.AccountID != src || req.DestinationID != dst || req.AmountMinor != 300 || req.Currency != "EUR" || req.IdempotencyKey != "k" {
+			t.Errorf("request = %+v", req)
+		}
+		return app.TransferResult{Transaction: ledger.Transaction{ID: txID, Kind: ledger.KindInternal, Currency: "EUR"}, Replayed: replay}, nil
+	}})
+	req := &ledgerv1.TransferRequest{IdempotencyKey: "k", AccountId: src.String(), DestinationAccountId: dst.String(), AmountMinor: 300, Currency: "EUR"}
+
+	resp, err := h.client.Transfer(context.Background(), req)
+	if err != nil || resp.GetTransaction().GetKind() != ledgerv1.TransactionKind_TRANSACTION_KIND_INTERNAL || resp.GetTransaction().GetHoldId() != "" {
+		t.Fatalf("Transfer = %v, %v", resp, err)
+	}
+	replay = true
+	_, err = h.client.Transfer(context.Background(), req)
+	st := status.Convert(err)
+	var original *ledgerv1.TransferResponse
+	for _, d := range st.Details() {
+		if r, ok := d.(*ledgerv1.TransferResponse); ok {
+			original = r
+		}
+	}
+	if st.Code() != codes.AlreadyExists || original.GetTransaction().GetId() != txID.String() {
+		t.Fatalf("replay: code %s, attached %v", st.Code(), original)
+	}
+
+	req.DestinationAccountId = "not-a-uuid"
+	if _, err := h.client.Transfer(context.Background(), req); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("malformed destination: err = %v, want InvalidArgument", err)
 	}
 }

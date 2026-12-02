@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	customersv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/customers/v1"
 	eventsv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/v1"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/notifications/httpapi"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform"
@@ -43,6 +44,11 @@ type config struct {
 	KafkaTopic    string
 	KafkaDLQTopic string
 	KafkaGroup    string
+
+	// customers.events, read by a consumer group of its own.
+	CustomersTopic    string
+	CustomersDLQTopic string
+	CustomersGroup    string
 
 	ConsumerMaxPollRecords int
 	ConsumerMaxAttempts    int
@@ -94,6 +100,11 @@ func loadConfig(environ []string) (config, error) {
 		KafkaTopic:    l.String("KAFKA_TOPIC", eventsv1.TopicTransfers),
 		KafkaDLQTopic: l.String("KAFKA_DLQ_TOPIC", eventsv1.TopicTransfersDLQ),
 		KafkaGroup:    l.String("KAFKA_GROUP", "notifications"),
+		// A group of its own: the offsets of one topic never wait for the
+		// other's failures.
+		CustomersTopic:    l.String("CUSTOMERS_TOPIC", customersv1.TopicCustomers),
+		CustomersDLQTopic: l.String("CUSTOMERS_DLQ_TOPIC", customersv1.TopicCustomersDLQ),
+		CustomersGroup:    l.String("CUSTOMERS_GROUP", "notifications-customers"),
 
 		// One poll is handled before the next; small polls keep rebalances
 		// waiting for little time.
@@ -157,6 +168,10 @@ func (c config) validate() error {
 	ch.Check(len(c.KafkaBrokers) > 0, "KAFKA_BROKERS is required")
 	ch.Check(c.KafkaTopic != "" && c.KafkaDLQTopic != "" && c.KafkaGroup != "", "KAFKA_TOPIC, KAFKA_DLQ_TOPIC and KAFKA_GROUP must not be empty")
 	ch.Check(c.KafkaTopic != c.KafkaDLQTopic, "KAFKA_DLQ_TOPIC must differ from KAFKA_TOPIC, or a poison message loops forever")
+	ch.Check(c.CustomersTopic != "" && c.CustomersDLQTopic != "" && c.CustomersGroup != "",
+		"CUSTOMERS_TOPIC, CUSTOMERS_DLQ_TOPIC and CUSTOMERS_GROUP must not be empty")
+	ch.Check(c.CustomersTopic != c.CustomersDLQTopic, "CUSTOMERS_DLQ_TOPIC must differ from CUSTOMERS_TOPIC")
+	ch.Check(c.CustomersGroup != c.KafkaGroup, "CUSTOMERS_GROUP must differ from KAFKA_GROUP")
 	ch.Check(c.AdminAddr != c.HTTPAddr, "ADMIN_ADDR must differ from HTTP_ADDR")
 	ch.Check(c.DBMaxConns >= 2 && c.DBMaxConns <= 1000, "DB_MAX_CONNS must be between 2 and 1000")
 	ch.Check(c.ConsumerMaxPollRecords >= 1, "CONSUMER_MAX_POLL_RECORDS must be at least 1")

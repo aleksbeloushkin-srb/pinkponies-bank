@@ -40,16 +40,20 @@ func NewStore(tx *txctx.Manager) *Store {
 }
 
 const accountColumns = `id, name, currency, kind, posted_minor, held_minor,
-	coalesce(idempotency_key, ''), coalesce(request_hash, ''), created_at, updated_at`
+	coalesce(idempotency_key, ''), coalesce(request_hash, ''), customer_id, created_at, updated_at`
 
 func scanAccount(row pgx.Row) (ledger.Account, error) {
 	var (
 		a              ledger.Account
 		currency, kind string
+		customerID     pgtype.UUID
 	)
 	err := row.Scan(&a.ID, &a.Name, &currency, &kind, &a.PostedMinor, &a.HeldMinor,
-		&a.IdempotencyKey, &a.RequestHash, &a.CreatedAt, &a.UpdatedAt)
+		&a.IdempotencyKey, &a.RequestHash, &customerID, &a.CreatedAt, &a.UpdatedAt)
 	a.Currency, a.Kind = ledger.Currency(currency), ledger.AccountKind(kind)
+	if customerID.Valid {
+		a.CustomerID = customerID.Bytes
+	}
 	return a, err
 }
 
@@ -61,11 +65,11 @@ func (s *Store) InsertAccount(ctx context.Context, a ledger.Account) (ledger.Acc
 	db := s.tx.DB(ctx)
 	tag, err := db.Exec(ctx, `
 		INSERT INTO accounts (id, name, currency, kind, posted_minor, held_minor,
-			idempotency_key, request_hash, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			idempotency_key, request_hash, customer_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
 		a.ID, a.Name, string(a.Currency), string(a.Kind), a.PostedMinor, a.HeldMinor,
-		a.IdempotencyKey, a.RequestHash, a.CreatedAt, a.UpdatedAt)
+		a.IdempotencyKey, a.RequestHash, nullUUID(a.CustomerID), a.CreatedAt, a.UpdatedAt)
 	if err != nil {
 		return ledger.Account{}, false, fmt.Errorf("insert account: %w", err)
 	}
@@ -300,9 +304,9 @@ func (s *Store) TransactionByKey(ctx context.Context, key string) (ledger.Transa
 		holdID   pgtype.UUID
 	)
 	err := db.QueryRow(ctx, `
-		SELECT id, kind, idempotency_key, hold_id, currency, created_at
+		SELECT id, kind, idempotency_key, hold_id, coalesce(request_hash, ''), currency, created_at
 		FROM transactions WHERE idempotency_key = $1`, key).
-		Scan(&t.ID, &kind, &t.IdempotencyKey, &holdID, &currency, &t.CreatedAt)
+		Scan(&t.ID, &kind, &t.IdempotencyKey, &holdID, &t.RequestHash, &currency, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ledger.Transaction{}, false, nil
 	}
@@ -324,13 +328,15 @@ func (s *Store) TransactionByKey(ctx context.Context, key string) (ledger.Transa
 }
 
 // InsertTransaction stores t and its entries. The deferred trigger
-// entries_balanced checks at commit that the entries sum to zero.
+// entries_balanced checks at commit that the entries sum to zero. An empty
+// request hash is stored as NULL, as the previous version of the binary
+// leaves it.
 func (s *Store) InsertTransaction(ctx context.Context, t ledger.Transaction) (ledger.Transaction, error) {
 	db := s.tx.DB(ctx)
 	if _, err := db.Exec(ctx, `
-		INSERT INTO transactions (id, kind, idempotency_key, hold_id, currency, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		t.ID, string(t.Kind), t.IdempotencyKey, nullUUID(t.HoldID), string(t.Currency), t.CreatedAt); err != nil {
+		INSERT INTO transactions (id, kind, idempotency_key, hold_id, request_hash, currency, created_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7)`,
+		t.ID, string(t.Kind), t.IdempotencyKey, nullUUID(t.HoldID), t.RequestHash, string(t.Currency), t.CreatedAt); err != nil {
 		return ledger.Transaction{}, fmt.Errorf("insert transaction: %w", err)
 	}
 	entries := make([]ledger.Entry, len(t.Entries))

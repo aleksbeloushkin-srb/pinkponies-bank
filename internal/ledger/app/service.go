@@ -1,5 +1,6 @@
-// Package app implements the ledger's use cases: open accounts, place,
-// capture and release holds, read balances and the journal, and release
+// Package app implements the ledger's use cases: create customers with a
+// first account, open accounts, place, capture and release holds, transfer
+// between accounts at once, read balances and the journal, and release
 // expired holds.
 //
 // Every mutating use case is idempotent by a client-supplied key and runs
@@ -82,6 +83,21 @@ type Journal interface {
 	Entries(ctx context.Context, accountID uuid.UUID, after int64, limit int) ([]ledger.Entry, error)
 }
 
+// CustomerStore stores customers.
+type CustomerStore interface {
+	// InsertCustomer stores c unless a customer with the same idempotency
+	// key exists, and returns the stored one either way.
+	InsertCustomer(ctx context.Context, c ledger.Customer) (stored ledger.Customer, inserted bool, err error)
+	// FirstAccount returns the oldest account of a customer.
+	FirstAccount(ctx context.Context, customerID uuid.UUID) (ledger.Account, error)
+}
+
+// Outbox records integration events in the caller's transaction; a relay
+// publishes them after the commit.
+type Outbox interface {
+	Record(ctx context.Context, e ledger.CustomerCreated) error
+}
+
 // Release causes, the cause label of ledger_holds_released_total.
 const (
 	CauseRequested = "requested"
@@ -107,12 +123,14 @@ type Config struct {
 
 // Deps lists the collaborators of Service. Every field is required.
 type Deps struct {
-	Tx       TxRunner
-	Accounts AccountStore
-	Holds    HoldStore
-	Journal  Journal
-	Clock    Clock
-	Metrics  Metrics
+	Tx        TxRunner
+	Accounts  AccountStore
+	Customers CustomerStore
+	Holds     HoldStore
+	Journal   Journal
+	Outbox    Outbox
+	Clock     Clock
+	Metrics   Metrics
 	// NewID generates ids; production uses uuid.NewV7, which keeps
 	// primary-key inserts close together in the index.
 	NewID  func() (uuid.UUID, error)
@@ -121,15 +139,17 @@ type Deps struct {
 
 // Service implements the use cases.
 type Service struct {
-	tx       TxRunner
-	accounts AccountStore
-	holds    HoldStore
-	journal  Journal
-	clock    Clock
-	metrics  Metrics
-	newID    func() (uuid.UUID, error)
-	log      *slog.Logger
-	cfg      Config
+	tx        TxRunner
+	accounts  AccountStore
+	customers CustomerStore
+	outbox    Outbox
+	holds     HoldStore
+	journal   Journal
+	clock     Clock
+	metrics   Metrics
+	newID     func() (uuid.UUID, error)
+	log       *slog.Logger
+	cfg       Config
 }
 
 // NewService returns a Service. It panics on a missing dependency or an
@@ -138,20 +158,22 @@ func NewService(d Deps, cfg Config) *Service {
 	if err := cfg.validate(); err != nil {
 		panic("ledger/app: NewService: " + err.Error())
 	}
-	if d.Tx == nil || d.Accounts == nil || d.Holds == nil || d.Journal == nil || d.Clock == nil ||
-		d.Metrics == nil || d.NewID == nil || d.Logger == nil {
+	if d.Tx == nil || d.Accounts == nil || d.Customers == nil || d.Holds == nil || d.Journal == nil ||
+		d.Outbox == nil || d.Clock == nil || d.Metrics == nil || d.NewID == nil || d.Logger == nil {
 		panic("ledger/app: NewService: missing dependency")
 	}
 	return &Service{
-		tx:       d.Tx,
-		accounts: d.Accounts,
-		holds:    d.Holds,
-		journal:  d.Journal,
-		clock:    d.Clock,
-		metrics:  d.Metrics,
-		newID:    d.NewID,
-		log:      d.Logger,
-		cfg:      cfg,
+		tx:        d.Tx,
+		accounts:  d.Accounts,
+		customers: d.Customers,
+		outbox:    d.Outbox,
+		holds:     d.Holds,
+		journal:   d.Journal,
+		clock:     d.Clock,
+		metrics:   d.Metrics,
+		newID:     d.NewID,
+		log:       d.Logger,
+		cfg:       cfg,
 	}
 }
 

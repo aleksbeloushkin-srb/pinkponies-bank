@@ -21,46 +21,61 @@ import (
 type memStore struct {
 	txMu sync.Mutex // serializes transactions
 
-	mu       sync.Mutex
-	accounts map[uuid.UUID]ledger.Account
-	holds    map[uuid.UUID]ledger.Hold
-	txns     map[string]ledger.Transaction // by idempotency key
-	entries  []ledger.Entry
-	nextID   int64
-	busy     map[uuid.UUID]bool // holds that TryLockHold reports as locked
-	onLock   func()             // runs in LockHold when set: a wait for the row lock
+	mu        sync.Mutex
+	accounts  map[uuid.UUID]ledger.Account
+	holds     map[uuid.UUID]ledger.Hold
+	txns      map[string]ledger.Transaction // by idempotency key
+	customers map[string]ledger.Customer    // by idempotency key
+	events    []ledger.CustomerCreated      // the outbox
+	entries   []ledger.Entry
+	nextID    int64
+	busy      map[uuid.UUID]bool // holds that TryLockHold reports as locked
+	onLock    func()             // runs in LockHold when set: a wait for the row lock
 }
 
 func newMemStore() *memStore {
 	return &memStore{
-		accounts: map[uuid.UUID]ledger.Account{},
-		holds:    map[uuid.UUID]ledger.Hold{},
-		txns:     map[string]ledger.Transaction{},
-		busy:     map[uuid.UUID]bool{},
+		accounts:  map[uuid.UUID]ledger.Account{},
+		holds:     map[uuid.UUID]ledger.Hold{},
+		txns:      map[string]ledger.Transaction{},
+		customers: map[string]ledger.Customer{},
+		busy:      map[uuid.UUID]bool{},
 	}
 }
 
 type memState struct {
-	accounts map[uuid.UUID]ledger.Account
-	holds    map[uuid.UUID]ledger.Hold
-	txns     map[string]ledger.Transaction
-	entries  []ledger.Entry
-	nextID   int64
+	accounts  map[uuid.UUID]ledger.Account
+	holds     map[uuid.UUID]ledger.Hold
+	txns      map[string]ledger.Transaction
+	customers map[string]ledger.Customer
+	events    []ledger.CustomerCreated
+	entries   []ledger.Entry
+	nextID    int64
 }
 
 func (s *memStore) snapshot() memState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return memState{maps.Clone(s.accounts), maps.Clone(s.holds), maps.Clone(s.txns), slices.Clone(s.entries), s.nextID}
+	return memState{maps.Clone(s.accounts), maps.Clone(s.holds), maps.Clone(s.txns), maps.Clone(s.customers),
+		slices.Clone(s.events), slices.Clone(s.entries), s.nextID}
 }
 
 func (s *memStore) restore(st memState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.accounts, s.holds, s.txns, s.entries, s.nextID = st.accounts, st.holds, st.txns, st.entries, st.nextID
+	s.accounts, s.holds, s.txns, s.customers, s.events, s.entries, s.nextID =
+		st.accounts, st.holds, st.txns, st.customers, st.events, st.entries, st.nextID
 }
 
+// inMemTx marks a context inside Run: a nested Run joins the transaction,
+// as txctx does.
+type inMemTx struct{}
+
 func (s *memStore) Run(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+	if ctx.Value(inMemTx{}) != nil {
+		return fn(ctx)
+	}
+	ctx = context.WithValue(ctx, inMemTx{}, true)
 	s.txMu.Lock()
 	defer s.txMu.Unlock()
 	snap := s.snapshot()
@@ -74,6 +89,38 @@ func (s *memStore) Run(ctx context.Context, fn func(ctx context.Context) error) 
 		s.restore(snap)
 		return err
 	}
+	return nil
+}
+
+func (s *memStore) InsertCustomer(_ context.Context, c ledger.Customer) (ledger.Customer, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stored, ok := s.customers[c.IdempotencyKey]; ok {
+		return stored, false, nil
+	}
+	s.customers[c.IdempotencyKey] = c
+	return c, true, nil
+}
+
+func (s *memStore) FirstAccount(_ context.Context, customerID uuid.UUID) (ledger.Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var first ledger.Account
+	for _, a := range s.accounts {
+		if a.CustomerID == customerID && (first.ID == uuid.Nil || a.ID.String() < first.ID.String()) {
+			first = a
+		}
+	}
+	if first.ID == uuid.Nil {
+		return ledger.Account{}, ledger.ErrAccountNotFound
+	}
+	return first, nil
+}
+
+func (s *memStore) Record(_ context.Context, e ledger.CustomerCreated) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, e)
 	return nil
 }
 
@@ -303,14 +350,16 @@ type fixture struct {
 func newFixture() *fixture {
 	f := &fixture{store: newMemStore(), clock: &clock{now: t0}, metrics: &fakeMetrics{}}
 	f.svc = NewService(Deps{
-		Tx:       f.store,
-		Accounts: f.store,
-		Holds:    f.store,
-		Journal:  f.store,
-		Clock:    f.clock,
-		Metrics:  f.metrics,
-		NewID:    uuid.NewV7,
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Tx:        f.store,
+		Accounts:  f.store,
+		Customers: f.store,
+		Holds:     f.store,
+		Journal:   f.store,
+		Outbox:    f.store,
+		Clock:     f.clock,
+		Metrics:   f.metrics,
+		NewID:     uuid.NewV7,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}, Config{DefaultHoldTTL: 15 * time.Minute, MaxHoldTTL: 24 * time.Hour})
 	return f
 }

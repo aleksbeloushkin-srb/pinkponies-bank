@@ -36,6 +36,12 @@ type OpenAccountResult struct {
 // account in one currency is serialized on it. That is acceptable for
 // account opening, and it would not be for a hot path.
 func (s *Service) OpenAccount(ctx context.Context, req OpenAccountRequest) (OpenAccountResult, error) {
+	return s.openAccount(ctx, req, uuid.Nil)
+}
+
+// openAccount is OpenAccount for an account of customerID, uuid.Nil for
+// none. Inside a caller's transaction it joins it.
+func (s *Service) openAccount(ctx context.Context, req OpenAccountRequest, customerID uuid.UUID) (OpenAccountResult, error) {
 	if err := validateKey(req.IdempotencyKey); err != nil {
 		return OpenAccountResult{}, err
 	}
@@ -60,6 +66,7 @@ func (s *Service) OpenAccount(ctx context.Context, req OpenAccountRequest) (Open
 	if err != nil {
 		return OpenAccountResult{}, err
 	}
+	acct.CustomerID = customerID
 
 	var res OpenAccountResult
 	err = s.tx.Run(ctx, func(ctx context.Context) error {

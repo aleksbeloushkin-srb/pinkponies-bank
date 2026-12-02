@@ -4,7 +4,9 @@ import (
 	"log/slog"
 	"time"
 
+	customersv1 "github.com/aleksbeloushkin-srb/pinkponies-bank/api/events/customers/v1"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/kafkapub"
 )
 
 // envPrefix scopes the variables of the ledger. Any unknown variable with
@@ -36,6 +38,16 @@ type config struct {
 	ShutdownTimeout    time.Duration
 
 	SeedFile string
+
+	// The relay of the ledger's outbox to customers.events. Off until every
+	// consumer of the topic is deployed: events wait in the outbox.
+	RelayEnabled   bool
+	KafkaBrokers   []string
+	KafkaTopic     string
+	RelayInterval  time.Duration
+	RelayBatch     int
+	RelayLease     time.Duration
+	PublishTimeout time.Duration
 }
 
 func loadConfig(environ []string) (config, error) {
@@ -73,6 +85,21 @@ func loadConfig(environ []string) (config, error) {
 
 		// Optional JSON file of accounts to open at start, idempotently.
 		SeedFile: l.String("SEED_FILE", ""),
+
+		// Off by default: switch it on after the notifications service that
+		// reads customers.events is deployed.
+		RelayEnabled: l.Bool("RELAY_ENABLED", false),
+		// Required when the relay is on, for example redpanda:9092.
+		KafkaBrokers: l.List("KAFKA_BROKERS", ""),
+		KafkaTopic:   l.String("KAFKA_TOPIC", customersv1.TopicCustomers),
+		// Commit hooks wake the local relay; this is the fallback cadence.
+		RelayInterval: l.Duration("RELAY_INTERVAL", 500*time.Millisecond),
+		RelayBatch:    l.Int("RELAY_BATCH", 50),
+		// The same reasoning as the transfers relay: twice the longest
+		// delivery at least.
+		RelayLease: l.Duration("RELAY_LEASE", time.Minute),
+		// A broker slower than this to acknowledge counts as failed.
+		PublishTimeout: l.Duration("PUBLISH_TIMEOUT", 5*time.Second),
 	}
 	if err := l.Err(); err != nil {
 		return config{}, err
@@ -98,5 +125,16 @@ func (c config) validate() error {
 	ch.Check(c.SweepBatch >= 1 && c.SweepBatch <= 10_000, "SWEEP_BATCH must be between 1 and 10000")
 	ch.Check(c.HoldDefaultTTL <= c.HoldMaxTTL, "HOLD_DEFAULT_TTL must not exceed HOLD_MAX_TTL")
 	ch.DBTimeouts(c.DBStatementTimeout, c.DBLockTimeout, c.DBIdleInTxTimeout)
+	ch.Positive(map[string]time.Duration{
+		"RELAY_INTERVAL": c.RelayInterval, "RELAY_LEASE": c.RelayLease, "PUBLISH_TIMEOUT": c.PublishTimeout,
+	})
+	ch.Check(c.RelayBatch >= 1, "RELAY_BATCH must be at least 1")
+	ch.Check(c.RelayLease >= 2*kafkapub.DeliveryBound(c.PublishTimeout),
+		"RELAY_LEASE must be at least %s, twice the longest delivery (PUBLISH_TIMEOUT and the producer's request limits)",
+		2*kafkapub.DeliveryBound(c.PublishTimeout))
+	if c.RelayEnabled {
+		ch.Check(len(c.KafkaBrokers) > 0, "KAFKA_BROKERS is required when RELAY_ENABLED is true")
+		ch.Check(c.KafkaTopic != "", "KAFKA_TOPIC must not be empty")
+	}
 	return ch.Err()
 }

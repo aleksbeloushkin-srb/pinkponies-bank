@@ -63,9 +63,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
     environment:
       LEDGER_DATABASE_URL: postgres://ledger:ledger-dev-only@postgres:5432/ledger?sslmode=disable
       LEDGER_SEED_FILE: /etc/ledger/accounts.json
+      # The relay of customers.events; in production it is switched on
+      # after the notifications service that reads the topic is deployed.
+      LEDGER_RELAY_ENABLED: "true"
+      LEDGER_KAFKA_BROKERS: redpanda:9092
     volumes:
       - ./deploy/ledger/accounts.json:/etc/ledger/accounts.json:ro
     ports:

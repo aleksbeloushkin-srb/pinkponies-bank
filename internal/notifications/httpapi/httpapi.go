@@ -71,7 +71,7 @@ type notificationJSON struct {
 	ID         uuid.UUID      `json:"id"`
 	EventID    uuid.UUID      `json:"event_id"`
 	AccountID  uuid.UUID      `json:"account_id"`
-	TransferID uuid.UUID      `json:"transfer_id"`
+	TransferID *uuid.UUID     `json:"transfer_id,omitempty"`
 	Kind       string         `json:"kind"`
 	Message    string         `json:"message"`
 	CreatedAt  time.Time      `json:"created_at"`
@@ -106,8 +106,13 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		Notifications []notificationJSON `json:"notifications"`
 	}{Notifications: []notificationJSON{}}
 	for _, n := range list {
-		nj := notificationJSON{ID: n.ID, EventID: n.EventID, AccountID: n.AccountID, TransferID: n.TransferID,
+		nj := notificationJSON{ID: n.ID, EventID: n.EventID, AccountID: n.AccountID,
 			Kind: string(n.Kind), Message: n.Message, CreatedAt: n.CreatedAt.UTC(), Deliveries: []deliveryJSON{}}
+		if n.TransferID != uuid.Nil {
+			// A welcome notification is about a customer, not a transfer.
+			id := n.TransferID
+			nj.TransferID = &id
+		}
 		for _, d := range n.Deliveries {
 			dj := deliveryJSON{Channel: d.Channel, State: string(d.State), Attempts: d.Attempts, LastError: d.LastError}
 			if !d.DeliveredAt.IsZero() {

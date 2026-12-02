@@ -43,8 +43,11 @@ type Account struct {
 	// created a customer account; system accounts have neither.
 	IdempotencyKey string
 	RequestHash    string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// CustomerID is the customer the account belongs to; uuid.Nil for a
+	// treasury and for an account opened without a customer.
+	CustomerID uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // NewCustomerAccount builds an empty customer account.

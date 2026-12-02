@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/notifications"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/notifications/app"
@@ -39,7 +40,7 @@ func (s *Store) MarkProcessed(ctx context.Context, e app.ProcessedEvent) (bool, 
 		INSERT INTO processed_events (event_id, transfer_id, type, topic, partition, kafka_offset)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (event_id) DO NOTHING`,
-		e.EventID, e.TransferID, e.Type, e.Topic, e.Partition, e.Offset)
+		e.EventID, nullUUID(e.TransferID), e.Type, e.Topic, e.Partition, e.Offset)
 	if err != nil {
 		return false, eventError("insert processed event", err)
 	}
@@ -52,7 +53,7 @@ func (s *Store) InsertNotification(ctx context.Context, n notifications.Notifica
 	if _, err := db.Exec(ctx, `
 		INSERT INTO notifications (id, event_id, account_id, transfer_id, kind, message, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		n.ID, n.EventID, n.AccountID, n.TransferID, string(n.Kind), n.Message, n.CreatedAt); err != nil {
+		n.ID, n.EventID, n.AccountID, nullUUID(n.TransferID), string(n.Kind), n.Message, n.CreatedAt); err != nil {
 		return eventError("insert notification", err)
 	}
 	for _, ch := range channels {
@@ -84,7 +85,11 @@ func scanNotification(row pgx.Row) (notifications.Notification, error) {
 		n    notifications.Notification
 		kind string
 	)
-	err := row.Scan(&n.ID, &n.EventID, &n.AccountID, &n.TransferID, &kind, &n.Message, &n.CreatedAt)
+	var transferID pgtype.UUID
+	err := row.Scan(&n.ID, &n.EventID, &n.AccountID, &transferID, &kind, &n.Message, &n.CreatedAt)
+	if transferID.Valid {
+		n.TransferID = transferID.Bytes
+	}
 	n.Kind = notifications.Kind(kind)
 	return n, err
 }
@@ -209,4 +214,9 @@ func (s *Store) deliveries(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]
 		return nil, fmt.Errorf("read deliveries: %w", err)
 	}
 	return out, nil
+}
+
+// nullUUID stores uuid.Nil as NULL: an event of a customer has no transfer.
+func nullUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: id != uuid.Nil}
 }
