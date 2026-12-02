@@ -282,7 +282,7 @@ worth knowing:
 | `github.com/testcontainers/testcontainers-go` (+ `postgres`, `redpanda`) | v0.40.0 | real PostgreSQL and Redpanda in integration tests only |
 
 Tools, pinned in the Makefile and installed into `./bin`: buf v1.65.0,
-protoc-gen-go v1.36.11, protoc-gen-go-grpc v1.5.1, staticcheck 2025.1.1.
+protoc-gen-go v1.36.11, protoc-gen-go-grpc v1.5.1, staticcheck 2026.2.2.
 Everything else is the standard library: `net/http` with Go 1.22 routing,
 `log/slog`, `embed`. There is no ORM, no web framework and no DI
 container: each `cmd/<service>/main.go` is a hand-written composition root
