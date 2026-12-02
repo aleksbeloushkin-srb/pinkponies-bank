@@ -244,11 +244,15 @@ ledger_rpc() {
   docker run --rm --network host -v "$PWD/api/proto:/proto:ro" fullstorydev/grpcurl:v1.9.3 \
     -plaintext -import-path /proto -proto ledger/v1/ledger.proto -d "$2" localhost:50051 "ledger.v1.LedgerService/$1"
 }
-onboard='{"idempotency_key":"e2e-customer","name":"Dandelion Brook","currency":"EUR","initial_deposit_minor":1000}'
+onboard_deposit=1000
+onboard='{"idempotency_key":"e2e-customer","name":"Dandelion Brook","currency":"EUR","initial_deposit_minor":'"$onboard_deposit"'}'
 customer=$(ledger_rpc CreateCustomer "$onboard") || fail "CreateCustomer failed: $customer"
 newcomer=$(jq -r '.account.id' <<<"$customer")
 [ -n "$newcomer" ] && [ "$newcomer" != null ] || fail "CreateCustomer answered $customer"
 ok "customer created with account $newcomer"
+# The deposit comes from the treasury: customer money grows by it once, and
+# the replay below must not add it again.
+customer_total=$((customer_total + onboard_deposit))
 welcomes() { curl -sS "$NOTIFY/v1/notifications?account=$newcomer" | jq '[.notifications[] | select(.kind == "customer_welcome")] | length'; }
 welcomed() { [ "$(welcomes)" = 1 ]; }
 eventually welcomed || fail "no welcome notification for the new customer"
