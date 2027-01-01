@@ -41,9 +41,21 @@ func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
 }
 
+// ipv4Only publishes the ports of a container on IPv4 only. Without an
+// address Docker publishes them on [::] too, and Docker 24 numbers the two
+// separately: port 32921 can be the admin API on 0.0.0.0 and Kafka on [::].
+// A VM such as colima forwards localhost:32921 to whichever it sees first,
+// so now and then Redpanda never looked ready.
+func ipv4Only(req *testcontainers.GenericContainerRequest) error {
+	for i, port := range req.ExposedPorts {
+		req.ExposedPorts[i] = "0.0.0.0::" + port
+	}
+	return nil
+}
+
 func runTests(m *testing.M) int {
 	ctx := context.Background()
-	rp, err := redpanda.Run(ctx, redpandaImage)
+	rp, err := redpanda.Run(ctx, redpandaImage, testcontainers.CustomizeRequestOption(ipv4Only))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "start redpanda:", err)
 		return 1
@@ -61,6 +73,7 @@ func runTests(m *testing.M) int {
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("postgres"),
 		tcpostgres.BasicWaitStrategies(),
+		testcontainers.CustomizeRequestOption(ipv4Only),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "start postgres:", err)
