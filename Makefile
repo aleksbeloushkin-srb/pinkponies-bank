@@ -7,7 +7,7 @@ BIN  := $(CURDIR)/bin
 BUF_VERSION                ?= v1.65.0
 PROTOC_GEN_GO_VERSION      ?= v1.36.11
 PROTOC_GEN_GO_GRPC_VERSION ?= v1.5.1
-STATICCHECK_VERSION        ?= 2025.1.1
+STATICCHECK_VERSION        ?= 2026.2.2
 PROMETHEUS_IMAGE           ?= prom/prometheus:v3.5.0
 
 BUF                := $(BIN)/buf-$(BUF_VERSION)/buf
