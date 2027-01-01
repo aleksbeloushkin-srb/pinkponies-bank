@@ -242,6 +242,48 @@ func TestLedgerHoldsAndInternalTransfersTogether(t *testing.T) {
 	}
 }
 
+// One key arrives at the same moment for two different pairs of accounts.
+// The calls lock different rows, so neither waits for the other before the
+// key is looked up, and both can miss it: the unique index on the key is the
+// last guard. One transfer is posted; the other call is told that the key is
+// taken, not that the ledger broke.
+func TestLedgerOneKeyForTwoPairsOfAccounts(t *testing.T) {
+	e := newLedgerEnv(t)
+	const rounds, deposit = 20, 1_000
+	for round := range rounds {
+		var ids []uuid.UUID
+		for i := range 4 {
+			ids = append(ids, e.open(t, fmt.Sprint("pony-", round, "-", i), deposit).ID)
+		}
+		start, errs := make(chan struct{}), make(chan error, 2)
+		for pair := range 2 {
+			go func() {
+				<-start
+				_, err := e.svc.Transfer(context.Background(), ledgerapp.TransferRequest{
+					IdempotencyKey: fmt.Sprint("shared:", round), AccountID: ids[2*pair], DestinationID: ids[2*pair+1],
+					AmountMinor: 100, Currency: "EUR"})
+				errs <- err
+			}()
+		}
+		close(start)
+		var posted, refused int
+		for range 2 {
+			switch err := <-errs; {
+			case err == nil:
+				posted++
+			case errors.Is(err, ledger.ErrIdempotencyConflict):
+				refused++
+			default:
+				t.Errorf("round %d: %v", round, err)
+			}
+		}
+		if posted != 1 || refused != 1 {
+			t.Errorf("round %d: %d posted and %d refused, want one of each", round, posted, refused)
+		}
+	}
+	checkLedgerBooks(t, rounds*4*deposit)
+}
+
 // Fifty holds of 100 race for an available balance of 1000: exactly ten are
 // placed, and available ends at zero, never below.
 func TestLedgerHoldsNeverOverdrawUnderConcurrency(t *testing.T) {

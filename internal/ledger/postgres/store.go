@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/ledger"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/pgdb"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/pkg/txctx"
 )
 
@@ -337,6 +338,11 @@ func (s *Store) InsertTransaction(ctx context.Context, t ledger.Transaction) (le
 		INSERT INTO transactions (id, kind, idempotency_key, hold_id, request_hash, currency, created_at)
 		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7)`,
 		t.ID, string(t.Kind), t.IdempotencyKey, nullUUID(t.HoldID), t.RequestHash, string(t.Currency), t.CreatedAt); err != nil {
+		// Calls with one key for different accounts lock different rows, so
+		// both can miss the key when they look it up. The index lets one in.
+		if pgdb.IsUniqueViolation(err, "transactions_idempotency_key_key") {
+			return ledger.Transaction{}, ledger.ErrIdempotencyConflict
+		}
 		return ledger.Transaction{}, fmt.Errorf("insert transaction: %w", err)
 	}
 	entries := make([]ledger.Entry, len(t.Entries))
