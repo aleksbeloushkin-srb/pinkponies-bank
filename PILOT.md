@@ -9,15 +9,26 @@ its tests and keep its guarantees.
 | --- | --- | --- |
 | Feature | an instant transfer between two customer accounts in the ledger | a new customer with a first account and a `customer.created` event through an outbox |
 | Touches | migration, use case, store, gRPC, tests | migration, event contract, use case, outbox, relay, a consumer in another service, e2e |
-| Time | ≈ 4 h | ≈ 6 h |
+| Time | ≈ 4 h | ≈ 5 h |
 
-The reference solution is the branch `pilot/solution`. Open it only after
-your own tests are green: `git diff pilot/start pilot/solution` is exactly
-the work of both pilots.
+Each pilot has a reference solution in a branch of its own. Open it only after
+your own tests of that pilot are green:
+
+```bash
+git diff origin/pilot/start origin/pilot/solution-1      # the work of pilot 1
+git diff origin/pilot/solution-1 origin/pilot/solution   # the work of pilot 2
+```
 
 ## How to work
 
-1. Fork or branch from `pilot/start`. Do not merge `pilot/solution`.
+1. Work in a branch of your own. In a fork, copy all branches, not only
+   `main`. Do not merge the reference branches.
+
+   ```bash
+   git clone https://github.com/aleksbeloushkin-srb/pinkponies-bank.git
+   cd pinkponies-bank
+   git switch --no-track -c my-pilot origin/pilot/start
+   ```
 2. Before any change, run the existing suites once, so that image downloads
    and environment problems do not eat the first kata:
 
@@ -28,8 +39,8 @@ the work of both pilots.
    ```
 
    If `make lint` fails with `export data version … is greater than maximum
-   supported version` on Go 1.26 or newer, the pinned staticcheck is older
-   than your Go: run `make lint STATICCHECK_VERSION=2026.2.2`.
+   supported version`, your Go is newer than the pinned staticcheck. Run lint
+   on the Go it was made for: `GOTOOLCHAIN=go1.27.3 make lint`.
 3. Pick a path:
    - **Katas (default).** Each kata turns on one group of the given tests.
      The katas grow: small steps in pilot 1, bigger ones in pilot 2, and a
@@ -41,7 +52,15 @@ the work of both pilots.
 
 The given tests talk to the ledger through its real gRPC server and check
 what a client sees (codes, error reasons, replays) and the database behind
-it. Name things inside the service as you like.
+it. Name things inside the service as you like; the names the tests rely on
+are given in the text.
+
+Leave the pilot tests as they are. The bank's other tests are yours to change
+together with the code: a new method of an interface or a new dependency of
+the service has to reach the fakes and `newLedgerEnv` in
+`test/integration/ledger_test.go`, or those tests break. If the group of the
+next kata is already green, you have done it on the way: make sure you can say
+why, and go on.
 
 ```bash
 # one kata
@@ -80,14 +99,15 @@ Until you write a handler, every call answers `Unimplemented`.
 - A repeated call with the same idempotency key and the same request is a
   replay: `AlreadyExists` with the original `TransferResponse` attached,
   even if the balances have changed since. The same key with another
-  request is `InvalidArgument` with `IDEMPOTENCY_KEY_REUSED`.
+  request, or a key that the capture of a hold has already used, is
+  `InvalidArgument` with `IDEMPOTENCY_KEY_REUSED`.
 - Transfers in opposite directions between the same accounts, at the same
   time, finish without a deadlock; concurrent calls with one key make one
   transaction.
 - The migration keeps the previous version of the binary working during a
   rolling deploy.
 
-### П1.1 Read and plan (≈ 30 min, no tests)
+### П1.1 Read and plan (≈ 60 min, no tests)
 
 Read [`README.md`](README.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/EXTENDING.md`](docs/EXTENDING.md) and, in `internal/ledger`, the hold
@@ -105,8 +125,8 @@ closest existing operation is the capture of a hold.
 
 ### П1.2 The migration (≈ 20 min)
 
-Teach the `transactions` table the new kind and give it what a replay check
-will need later.
+Teach the `transactions` table the new kind and give it a `request_hash`
+column: a replay check will need it later.
 
 **Tests:** `-run 'TestPilot1Step2'`.
 **Done when** the group is green and you can say why the previous binary
@@ -236,7 +256,8 @@ of the transaction; look the key up after the lock; then check and post.
 
 The recipe asks for two more things: the new operation in the random
 invariant test and in the concurrency tests of the ledger. Add your own unit
-tests of the use case on the fakes.
+tests of the use case on the fakes. If time is left, one more case is worth a
+test: one key arrives at the same moment for two different pairs of accounts.
 
 **Done when** `make test`, `make test-integration`, the pilot group and
 `make lint` are green, and you can say in English, in two minutes: in which
@@ -284,7 +305,7 @@ and transfers shows that the two lock orders agree.
 
 A ledger migration: a `customers` table, a nullable `accounts.customer_id` referencing it, and the ledger's own `outbox` table. A contract package for `customers.events` in `api/events` with `Validate`, `Encode` and `Decode`, and its own unit tests (a golden body, validation cases, unknown fields ignored).
 
-**Tests:** `-run 'TestPilot2Step1'`, plus your contract tests.
+**Tests:** `-run 'TestPilot2Step1'` checks the migration; the contract is checked by your own tests.
 
 **Done when** The step 1 test is green; your contract test pins the wire format with a golden body; you can say in one sentence why `customer_id` is nullable.
 
@@ -318,11 +339,11 @@ Insert the customer row first with `ON CONFLICT (idempotency_key) DO NOTHING`: a
 
 ### П2.3 The outbox store, the relay role, the consumer (≈ 120 min)
 
-The ledger's outbox store (`Claim`, `MarkPublished`, `Release` — and the `Record` you started in P2.2); the relay as an optional part of `cmd/ledger` with its configuration, off by default; the handler of `customers.events` in notifications, with deduplication by event id in the same transaction as the notification, and a consumer of its own in `cmd/notifications` (its own group and dead-letter topic). Decide what to do with `processed_events`, whose `transfer_id` is `NOT NULL`, and write the decision with its reason in `PILOT.md`.
+The ledger's outbox store (`Claim`, `MarkPublished`, `Release` — and the `Record` you started in P2.2); the relay as an optional part of `cmd/ledger` with its configuration, off by default; the handler of `customers.events` in notifications, with deduplication by event id in the same transaction as the notification, and a consumer of its own in `cmd/notifications` (its own group and dead-letter topic). A welcome is about no transfer, yet `transfer_id` is `NOT NULL` both in `processed_events` and in `notifications`, and the REST contract of the feed requires it. Decide what to do, and write the decision with its reason at the end of `PILOT.md`.
 
-**Tests:** `-run 'TestPilot2Step3'`: the relay publishes keyed by the customer and marks the event, republishes an unmarked event under the same id after the lease; the whole way in one process ends in one welcome; poison and an unknown schema version go to the dead-letter topic; a failing database is retried, not dead-lettered and not committed.
+**Tests:** `-run 'TestPilot2Step3'`: the relay publishes keyed by the customer and marks the event, republishes an unmarked event under the same id after the lease; the whole way in one process ends in one welcome; poison and an unknown schema version go to the dead-letter topic; a failing database is retried, not dead-lettered and not committed. The group does not start the binaries: how `cmd/ledger` and `cmd/notifications` are put together is first seen in `make e2e`.
 
-**Done when** The step 3 tests are green under `-race`; `make test-integration` and `make lint` are clean; the `processed_events` decision is written; you can say in which order the services must be deployed and why.
+**Done when** The step 3 tests are green under `-race`; `make test-integration` and `make lint` are clean; the `transfer_id` decision is written; you can say in which order the services must be deployed and why.
 
 <details><summary>Hint, level 1</summary>
 
@@ -336,7 +357,7 @@ Reuse, don't copy: the shared relay and the shared consumer already do leases, o
 
 ### П2.4 The scenario in `make e2e`, the talk (≈ 45 min)
 
-Switch the ledger relay on in `docker-compose.yml`. Add a scenario to `scripts/e2e.sh`: create a customer through the ledger's gRPC API, wait for exactly one `customer_welcome` in the new account's feed, replay the call and check it is `AlreadyExists` and changes nothing. Compare with `pilot/solution`; talk 3 minutes in English: «Walk me through a change you made in an unfamiliar codebase».
+Switch the ledger relay on in `docker-compose.yml`. Add a scenario to `scripts/e2e.sh`: create a customer through the ledger's gRPC API (`grpcurl` in a container, the image `fullstorydev/grpcurl`, is enough), wait for exactly one `customer_welcome` in the new account's feed, replay the call and check it is `AlreadyExists` and changes nothing. Compare with the reference; talk 3 minutes in English: «Walk me through a change you made in an unfamiliar codebase».
 
 **Tests:** `make e2e`.
 
@@ -344,7 +365,7 @@ Switch the ledger relay on in `docker-compose.yml`. Add a scenario to `scripts/e
 
 <details><summary>Hint, level 1</summary>
 
-`scripts/e2e.sh` — `eventually`, `expect`, `sql`, and how the feed is read with `curl` and `jq`; the `ledger` service in `docker-compose.yml` publishes its gRPC port «for grpcurl and friends».
+`scripts/e2e.sh` — `eventually`, `expect`, `sql`, and how the feed is read with `curl` and `jq`; the `ledger` service in `docker-compose.yml` publishes its gRPC port «for grpcurl and friends». `books_balanced` compares the customers' money with `customer_total`: a deposit of the new customer has to be added to it.
 </details>
 
 <details><summary>Hint, level 2</summary>
@@ -362,7 +383,7 @@ what an existing account without a customer means.
 
 ## Compare and tell
 
-1. Compare each pilot with `pilot/solution` and write down where you went
+1. Compare each pilot with its reference branch and write down where you went
    another way and why.
 2. Three differences between your own ledger from weeks 7–10 and this one:
    what the bank chose, what you chose, and why.
