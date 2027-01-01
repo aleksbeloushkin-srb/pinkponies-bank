@@ -134,7 +134,7 @@ func replayHold(existing ledger.Hold, hash string, res *HoldResult) error {
 // currency.
 func checkTransferAccounts(src, dst ledger.Account, currency ledger.Currency) error {
 	if src.Kind != ledger.KindCustomer || dst.Kind != ledger.KindCustomer {
-		return &ledger.ValidationError{Field: "account_id", Reason: "holds move money between customer accounts only"}
+		return &ledger.ValidationError{Field: "account_id", Reason: "money moves between customer accounts only"}
 	}
 	if src.Currency != currency || dst.Currency != currency {
 		return fmt.Errorf("%w: source %s, destination %s, request %s", ledger.ErrCurrencyMismatch, src.Currency, dst.Currency, currency)

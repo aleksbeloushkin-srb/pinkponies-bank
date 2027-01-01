@@ -1,6 +1,6 @@
 // Package app implements the ledger's use cases: open accounts, place,
-// capture and release holds, read balances and the journal, and release
-// expired holds.
+// capture and release holds, transfer between accounts at once, read
+// balances and the journal, and release expired holds.
 //
 // Every mutating use case is idempotent by a client-supplied key and runs
 // in one database transaction that locks the rows it changes. A replay of a

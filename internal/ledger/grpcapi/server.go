@@ -22,6 +22,7 @@ type Service interface {
 	PlaceHold(ctx context.Context, req app.PlaceHoldRequest) (app.HoldResult, error)
 	CaptureHold(ctx context.Context, req app.CaptureHoldRequest) (app.CaptureResult, error)
 	ReleaseHold(ctx context.Context, req app.ReleaseHoldRequest) (app.HoldResult, error)
+	Transfer(ctx context.Context, req app.TransferRequest) (app.TransferResult, error)
 	Entries(ctx context.Context, accountID uuid.UUID, size int, token string) (app.Page[ledger.Entry], error)
 }
 
@@ -145,6 +146,33 @@ func (h *Handlers) ReleaseHold(ctx context.Context, req *ledgerv1.ReleaseHoldReq
 	resp := &ledgerv1.ReleaseHoldResponse{Hold: toHold(res.Hold)}
 	if res.Replayed {
 		return nil, replayed("hold released", resp)
+	}
+	return resp, nil
+}
+
+// Transfer implements ledgerv1.LedgerServiceServer.
+func (h *Handlers) Transfer(ctx context.Context, req *ledgerv1.TransferRequest) (*ledgerv1.TransferResponse, error) {
+	src, err := parseID("account_id", req.GetAccountId())
+	if err != nil {
+		return nil, toStatus(ctx, h.log, err)
+	}
+	dst, err := parseID("destination_account_id", req.GetDestinationAccountId())
+	if err != nil {
+		return nil, toStatus(ctx, h.log, err)
+	}
+	res, err := h.svc.Transfer(ctx, app.TransferRequest{
+		IdempotencyKey: req.GetIdempotencyKey(),
+		AccountID:      src,
+		DestinationID:  dst,
+		AmountMinor:    req.GetAmountMinor(),
+		Currency:       req.GetCurrency(),
+	})
+	if err != nil {
+		return nil, toStatus(ctx, h.log, err)
+	}
+	resp := &ledgerv1.TransferResponse{Transaction: toTransaction(res.Transaction)}
+	if res.Replayed {
+		return nil, replayed("transfer", resp)
 	}
 	return resp, nil
 }

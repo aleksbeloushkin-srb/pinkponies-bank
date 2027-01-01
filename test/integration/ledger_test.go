@@ -164,6 +164,123 @@ func TestLedgerInvariantUnderConcurrentTransfers(t *testing.T) {
 	}
 }
 
+// TestLedgerHoldsAndInternalTransfersTogether mixes the two ways money
+// moves: half of 100 calls place and capture a hold, half transfer at once,
+// between the same ten accounts. A capture locks its hold and then the
+// accounts by id, an internal transfer only the accounts by id, so no
+// interleaving deadlocks, and the books balance.
+func TestLedgerHoldsAndInternalTransfersTogether(t *testing.T) {
+	e := newLedgerEnv(t)
+	const accounts, deposit, calls = 10, 10_000, 100
+	var ids []uuid.UUID
+	for i := range accounts {
+		ids = append(ids, e.open(t, fmt.Sprint("pony-", i), deposit).ID)
+	}
+
+	var (
+		wg                 sync.WaitGroup
+		captured, internal atomic.Int64
+		start              = make(chan struct{})
+		errs               = make(chan error, calls)
+	)
+	for i := range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rng := rand.New(rand.NewPCG(uint64(i), 11))
+			src := rng.IntN(accounts)
+			dst := (src + 1 + rng.IntN(accounts-1)) % accounts
+			amount := 1 + rng.Int64N(4_000)
+			ctx := context.Background()
+			<-start
+			if i%2 == 0 {
+				_, err := e.svc.Transfer(ctx, ledgerapp.TransferRequest{
+					IdempotencyKey: fmt.Sprint("internal:", i), AccountID: ids[src], DestinationID: ids[dst],
+					AmountMinor: amount, Currency: "EUR"})
+				switch {
+				case err == nil:
+					internal.Add(1)
+				case !errors.Is(err, ledger.ErrInsufficientFunds):
+					errs <- fmt.Errorf("internal %d: %w", i, err)
+				}
+				return
+			}
+			hold, err := e.svc.PlaceHold(ctx, ledgerapp.PlaceHoldRequest{
+				IdempotencyKey: fmt.Sprint("saga:", i, ":hold"), AccountID: ids[src], DestinationID: ids[dst],
+				AmountMinor: amount, Currency: "EUR"})
+			if errors.Is(err, ledger.ErrInsufficientFunds) {
+				return
+			}
+			if err != nil {
+				errs <- fmt.Errorf("saga %d: place: %w", i, err)
+				return
+			}
+			if _, err := e.svc.CaptureHold(ctx, ledgerapp.CaptureHoldRequest{
+				IdempotencyKey: fmt.Sprint("saga:", i, ":capture"), HoldID: hold.Hold.ID}); err != nil {
+				errs <- fmt.Errorf("saga %d: capture: %w", i, err)
+				return
+			}
+			captured.Add(1)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+
+	checkLedgerBooks(t, accounts*deposit)
+	if n := count(t, ledgerDB, `SELECT count(*) FROM transactions WHERE kind = 'internal'`); n != internal.Load() {
+		t.Errorf("internal transactions = %d, successful transfers = %d", n, internal.Load())
+	}
+	if n := count(t, ledgerDB, `SELECT count(*) FROM transactions WHERE kind = 'transfer'`); n != captured.Load() {
+		t.Errorf("transfer transactions = %d, captures = %d", n, captured.Load())
+	}
+}
+
+// One key arrives at the same moment for two different pairs of accounts.
+// The calls lock different rows, so neither waits for the other before the
+// key is looked up, and both can miss it: the unique index on the key is the
+// last guard. One transfer is posted; the other call is told that the key is
+// taken, not that the ledger broke.
+func TestLedgerOneKeyForTwoPairsOfAccounts(t *testing.T) {
+	e := newLedgerEnv(t)
+	const rounds, deposit = 20, 1_000
+	for round := range rounds {
+		var ids []uuid.UUID
+		for i := range 4 {
+			ids = append(ids, e.open(t, fmt.Sprint("pony-", round, "-", i), deposit).ID)
+		}
+		start, errs := make(chan struct{}), make(chan error, 2)
+		for pair := range 2 {
+			go func() {
+				<-start
+				_, err := e.svc.Transfer(context.Background(), ledgerapp.TransferRequest{
+					IdempotencyKey: fmt.Sprint("shared:", round), AccountID: ids[2*pair], DestinationID: ids[2*pair+1],
+					AmountMinor: 100, Currency: "EUR"})
+				errs <- err
+			}()
+		}
+		close(start)
+		var posted, refused int
+		for range 2 {
+			switch err := <-errs; {
+			case err == nil:
+				posted++
+			case errors.Is(err, ledger.ErrIdempotencyConflict):
+				refused++
+			default:
+				t.Errorf("round %d: %v", round, err)
+			}
+		}
+		if posted != 1 || refused != 1 {
+			t.Errorf("round %d: %d posted and %d refused, want one of each", round, posted, refused)
+		}
+	}
+	checkLedgerBooks(t, rounds*4*deposit)
+}
+
 // Fifty holds of 100 race for an available balance of 1000: exactly ten are
 // placed, and available ends at zero, never below.
 func TestLedgerHoldsNeverOverdrawUnderConcurrency(t *testing.T) {

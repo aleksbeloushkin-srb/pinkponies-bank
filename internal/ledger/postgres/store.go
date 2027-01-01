@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/ledger"
+	"github.com/aleksbeloushkin-srb/pinkponies-bank/internal/platform/pgdb"
 	"github.com/aleksbeloushkin-srb/pinkponies-bank/pkg/txctx"
 )
 
@@ -300,9 +301,9 @@ func (s *Store) TransactionByKey(ctx context.Context, key string) (ledger.Transa
 		holdID   pgtype.UUID
 	)
 	err := db.QueryRow(ctx, `
-		SELECT id, kind, idempotency_key, hold_id, currency, created_at
+		SELECT id, kind, idempotency_key, hold_id, coalesce(request_hash, ''), currency, created_at
 		FROM transactions WHERE idempotency_key = $1`, key).
-		Scan(&t.ID, &kind, &t.IdempotencyKey, &holdID, &currency, &t.CreatedAt)
+		Scan(&t.ID, &kind, &t.IdempotencyKey, &holdID, &t.RequestHash, &currency, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ledger.Transaction{}, false, nil
 	}
@@ -324,13 +325,20 @@ func (s *Store) TransactionByKey(ctx context.Context, key string) (ledger.Transa
 }
 
 // InsertTransaction stores t and its entries. The deferred trigger
-// entries_balanced checks at commit that the entries sum to zero.
+// entries_balanced checks at commit that the entries sum to zero. An empty
+// request hash is stored as NULL, as the previous version of the binary
+// leaves it.
 func (s *Store) InsertTransaction(ctx context.Context, t ledger.Transaction) (ledger.Transaction, error) {
 	db := s.tx.DB(ctx)
 	if _, err := db.Exec(ctx, `
-		INSERT INTO transactions (id, kind, idempotency_key, hold_id, currency, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		t.ID, string(t.Kind), t.IdempotencyKey, nullUUID(t.HoldID), string(t.Currency), t.CreatedAt); err != nil {
+		INSERT INTO transactions (id, kind, idempotency_key, hold_id, request_hash, currency, created_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7)`,
+		t.ID, string(t.Kind), t.IdempotencyKey, nullUUID(t.HoldID), t.RequestHash, string(t.Currency), t.CreatedAt); err != nil {
+		// Calls with one key for different accounts lock different rows, so
+		// both can miss the key when they look it up. The index lets one in.
+		if pgdb.IsUniqueViolation(err, "transactions_idempotency_key_key") {
+			return ledger.Transaction{}, ledger.ErrIdempotencyConflict
+		}
 		return ledger.Transaction{}, fmt.Errorf("insert transaction: %w", err)
 	}
 	entries := make([]ledger.Entry, len(t.Entries))

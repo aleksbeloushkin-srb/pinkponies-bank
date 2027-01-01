@@ -16,6 +16,9 @@ const (
 	KindDeposit TransactionKind = "deposit"
 	// KindTransfer captures a hold: source to destination.
 	KindTransfer TransactionKind = "transfer"
+	// KindInternal moves money between two customer accounts at once,
+	// without a hold.
+	KindInternal TransactionKind = "internal"
 )
 
 // Transaction is one balanced posting: its entries sum to zero.
@@ -23,11 +26,16 @@ type Transaction struct {
 	ID             uuid.UUID
 	Kind           TransactionKind
 	IdempotencyKey string
-	// HoldID is the captured hold of a transfer; uuid.Nil for a deposit.
-	HoldID    uuid.UUID
-	Currency  Currency
-	Entries   []Entry
-	CreatedAt time.Time
+	// HoldID is the captured hold of a transfer; uuid.Nil for a deposit and
+	// an internal transfer.
+	HoldID uuid.UUID
+	// RequestHash fingerprints the request of an internal transfer, so that
+	// a replay with another request is refused; empty for the other kinds,
+	// whose replays are checked against their hold or account.
+	RequestHash string
+	Currency    Currency
+	Entries     []Entry
+	CreatedAt   time.Time
 }
 
 // Entry is one line of the journal: an amount added to (positive) or taken
@@ -45,6 +53,19 @@ type Entry struct {
 type Leg struct {
 	Account     *Account
 	AmountMinor int64
+}
+
+// CheckInternalTransfer validates an internal transfer before any row is
+// read: a positive amount within the maximum, between two different
+// accounts.
+func CheckInternalTransfer(sourceID, destinationID uuid.UUID, amountMinor int64) error {
+	if err := validateAmount("amount_minor", amountMinor); err != nil {
+		return err
+	}
+	if sourceID == destinationID {
+		return &ValidationError{Field: "destination_account_id", Reason: "must differ from the source account"}
+	}
+	return nil
 }
 
 // Post builds a balanced transaction from legs and applies each leg to its
